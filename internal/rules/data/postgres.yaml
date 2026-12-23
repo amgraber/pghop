@@ -1,0 +1,211 @@
+product: postgres
+as_of: 2026-12-23
+coverage: >-
+  CVEs published with a 2025 or 2026 ID, for PostgreSQL 15 and later. Older CVE IDs and
+  end-of-life majors are not evaluated.
+lines:
+  - {line: "19", latest: "19.0", eol: 2031-11-19}
+  - {line: "18", latest: "18.7", eol: 2030-11-14}
+  - {line: "17", latest: "17.12", eol: 2029-11-08}
+  - {line: "16", latest: "16.16", eol: 2028-11-09}
+  - {line: "15", latest: "15.20", eol: 2027-11-11}
+  - {line: "14", latest: "14.25", eol: 2026-11-12}
+  - {line: "13", latest: "13.23", eol: 2025-11-13}
+  - {line: "12", latest: "12.22", eol: 2024-11-21}
+lines_source: https://www.postgresql.org/support/versioning/
+
+# Extensions shipped with PostgreSQL itself. Their fixes arrive with the server packages.
+bundled: [amcheck, autoinc, bloom, btree_gin, btree_gist, citext, cube, dblink, dict_int, dict_xsyn,
+  earthdistance, file_fdw, fuzzystrmatch, hstore, insert_username, intagg, intarray, isn, lo, ltree,
+  moddatetime, old_snapshot, adminpack, pageinspect, pg_buffercache, pg_freespacemap, pg_prewarm,
+  pg_stat_statements, pg_surgery, pg_trgm, pg_visibility, pg_walinspect, pg_logicalinspect, pgcrypto,
+  pgrowlocks, pgstattuple, plperl, plperlu, plpgsql, plpython3u, pltcl, pltclu, postgres_fdw, refint, seg, sslinfo,
+  tablefunc, tcn, tsm_system_rows, tsm_system_time, unaccent, uuid-ossp, xml2]
+
+# Known bugs that are not CVEs. "probe" names a check compiled into pghop; rules can never carry SQL.
+bugs:
+  - id: PG-2026-11-GIN
+    severity: high
+    title: GIN index corruption can make queries miss rows or return unrelated ones
+    fixed: ["18.7", "17.12", "16.16", "15.20", "14.25"]
+    probe: gin
+    action: After updating, REINDEX any GIN index you suspect is affected.
+    source: https://www.postgresql.org/about/news/postgresql-187-1712-1616-1520-1425-and-19-rc-2-released-3442/
+  - id: PG-2026-11-TRGM-GIST
+    severity: high
+    title: pg_trgm GiST searches may have missed matching rows
+    fixed: ["18.7", "17.12", "16.16", "15.20", "14.25"]
+    probe: gist_trgm
+    action: After updating, REINDEX every index that uses gist_trgm_ops.
+    source: https://www.postgresql.org/docs/release/15.20/
+  - id: PG-2026-11-BPCHAR
+    severity: high
+    title: Index-only scans on bpchar columns declared without a length can return wrong results
+    fixed: ["18.7", "17.12", "16.16", "15.20", "14.25"]
+    probe: btree_bpchar
+    action: After updating, REINDEX btree indexes on unbounded bpchar columns. char(n) is not affected.
+    source: https://www.postgresql.org/docs/17/release-17-12.html
+
+# Things to handle when an upgrade crosses into a major version.
+major_changes:
+  - major: 17
+    id: PG17-ADMINPACK
+    level: blocker
+    extension: adminpack
+    title: The adminpack extension was removed in PostgreSQL 17
+    action: DROP EXTENSION adminpack in every database before pg_upgrade.
+    source: https://www.postgresql.org/docs/release/17.0/
+  - major: 17
+    id: PG17-SEARCH-PATH
+    level: review
+    title: Maintenance commands now run with a safe search_path
+    action: Functions used in expression indexes or materialized views must set their own search_path if they reference other schemas.
+    source: https://www.postgresql.org/docs/release/17.0/
+  - major: 18
+    id: PG18-CHECKSUMS
+    level: before
+    probe: checksums_off
+    title: initdb now enables data checksums, but this cluster has them off
+    action: Create the new cluster with initdb --no-data-checksums, or enable checksums on the old one first. pg_upgrade needs both to match.
+    source: https://www.postgresql.org/docs/release/18.0/
+  - major: 18
+    id: PG18-FTS-PROVIDER
+    level: after
+    probe: text_index_non_libc
+    title: Full text search and pg_trgm now follow the cluster's collation provider
+    action: REINDEX indexes related to full text search and pg_trgm.
+    source: https://www.postgresql.org/docs/release/18.0/
+  - major: 19
+    id: PG19-INET
+    level: blocker
+    probe: btree_gist_inet
+    title: pg_upgrade refuses clusters with btree_gist indexes on inet or cidr
+    action: Drop these indexes before pg_upgrade and recreate them afterwards with the built-in GiST operator class.
+    source: https://www.postgresql.org/docs/release/19.0/
+  - major: 19
+    id: PG19-TEXT-INDEX
+    level: after
+    probe: text_index
+    title: Character classification changed for full text search and pg_trgm
+    action: REINDEX these indexes and recompute stored tsvector values.
+    source: https://www.postgresql.org/docs/release/19.0/
+  - major: 19
+    id: PG19-FUZZY
+    level: after
+    probe: fuzzystrmatch_index
+    title: fuzzystrmatch functions changed how they classify letters
+    action: REINDEX indexes that use dmetaphone, metaphone, soundex or difference.
+    source: https://www.postgresql.org/docs/release/19.0/
+  - major: 19
+    id: PG19-LOCKS
+    level: review
+    title: Lock table sizing changed
+    action: If max_locks_per_transaction is set explicitly, double it to keep the previous capacity.
+    source: https://www.postgresql.org/docs/release/19.0/
+  - major: 19
+    id: PG19-AUTH
+    level: review
+    title: RADIUS authentication was removed and MD5 logins now warn
+    action: Check pg_hba.conf for radius and md5 before upgrading.
+    source: https://www.postgresql.org/docs/release/19.0/
+
+cves_source: https://www.postgresql.org/support/security/
+cves:
+  - {id: CVE-2026-120154, cvss: 4.3, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "INSERT ... ON CONFLICT can read rows despite row security policies"}
+  - {id: CVE-2026-120153, cvss: 7.2, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "SQL injection through object names in extension-script substitutions"}
+  - {id: CVE-2026-120152, cvss: 4.3, component: core, fixed: ["18.7", "17.12", "16.16"], title: "pg_show_all_settings() use-after-free discloses memory"}
+  - {id: CVE-2026-120151, cvss: 8.8, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "plpgsql record-field type confusion allows code execution"}
+  - {id: CVE-2026-120150, cvss: 8.8, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "Expanded-record domain check use-after-free allows code execution"}
+  - {id: CVE-2026-120149, cvss: 8.8, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "FDW batch-insert mismatch allows code execution"}
+  - {id: CVE-2026-120148, cvss: 8.1, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "Extended-statistics pseudo-type confusion allows code execution"}
+  - {id: CVE-2026-120147, cvss: 8.8, component: contrib, module: dblink, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "dblink reentrant disconnect use-after-free allows code execution"}
+  - {id: CVE-2026-120146, cvss: 4.3, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "REASSIGN OWNED bypasses role SET and CREATEDB checks"}
+  - {id: CVE-2026-120145, cvss: 8.8, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "Logical replication can write to subscriber system catalogs"}
+  - {id: CVE-2026-120144, cvss: 8.8, component: core, fixed: ["18.7"], title: "Type-cache invalidation gap allows code execution"}
+  - {id: CVE-2026-120143, cvss: 8.8, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "Transition-table cursor use-after-free allows code execution"}
+  - {id: CVE-2026-120142, cvss: 8.8, component: core, fixed: ["18.7", "17.12"], title: "Dropped-column type confusion allows code execution"}
+  - {id: CVE-2026-120141, cvss: 8.8, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "Materialized set-returning function type confusion allows code execution"}
+  - {id: CVE-2026-120139, cvss: 8.8, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "Tuple-size integer wraparound allows code execution"}
+  - {id: CVE-2026-116336, cvss: 8.8, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "REINDEX CONCURRENTLY does not block DROP INDEX during index functions"}
+  - {id: CVE-2026-116335, cvss: 8.8, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "Commutator/negator result-type confusion allows code execution"}
+  - {id: CVE-2026-116333, cvss: 6.5, component: core, fixed: ["18.7", "17.12"], title: "Parallel B-tree array scan reads beyond array bounds"}
+  - {id: CVE-2026-116332, cvss: 8.8, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "Portal setup use-after-free allows code execution"}
+  - {id: CVE-2026-116331, cvss: 8.8, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "min/max aggregate type confusion allows code execution"}
+  - {id: CVE-2026-116330, cvss: 8.8, component: client, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "pg_dump tar restore.sql does not block psql command injection"}
+  - {id: CVE-2026-116329, cvss: 8.8, component: core, fixed: ["18.7"], title: "Statistics import type confusion allows code execution"}
+  - {id: CVE-2026-116328, cvss: 8.8, component: core, fixed: ["18.7", "17.12", "16.16"], title: "Generation memory context integer wraparound allows code execution"}
+  - {id: CVE-2026-116327, cvss: 4.3, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "security_barrier analysis can expose hidden values"}
+  - {id: CVE-2026-116326, cvss: 8.8, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "plperl tied-object exceptions follow a stale sigjmp_buf"}
+  - {id: CVE-2026-116325, cvss: 8.0, component: client, fixed: ["18.7", "17.12"], title: "reindexdb index name quoting allows SQL injection"}
+  - {id: CVE-2026-116323, cvss: 8.8, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "pltcl result conversion use-after-free allows code execution"}
+  - {id: CVE-2026-116322, cvss: 5.3, component: core, fixed: ["18.7"], title: "Pre-authentication cancel request can leak a spinlock"}
+  - {id: CVE-2026-116321, cvss: 4.3, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "Unterminated name value discloses server memory"}
+  - {id: CVE-2026-116320, cvss: 8.8, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "plperl array/hash conversion use-after-free allows code execution"}
+  - {id: CVE-2026-116319, cvss: 8.8, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "plperl return_next() use-after-free allows code execution"}
+  - {id: CVE-2026-116318, cvss: 8.8, component: client, fixed: ["18.7"], title: "pg_dump not-null constraint name allows SQL injection"}
+  - {id: CVE-2026-116317, cvss: 8.8, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "ts_rank_cd() heap buffer overflow"}
+  - {id: CVE-2026-116316, cvss: 8.8, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "Security-restricted operations can create types in pg_temp"}
+  - {id: CVE-2026-116315, cvss: 8.8, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "tsvector_delete() heap buffer overflow allows code execution"}
+  - {id: CVE-2026-116314, cvss: 8.8, component: client, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "pg_restore lacks validation of non-plain archives"}
+  - {id: CVE-2026-116313, cvss: 7.2, component: client, fixed: ["18.7"], title: "vacuumdb --missing-stats-only runs code as the vacuumdb user"}
+  - {id: CVE-2026-116312, cvss: 5.4, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "MERGE can put the wrong row in a trigger transition table"}
+  - {id: CVE-2026-116311, cvss: 5.4, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "DROP OWNED can remove restrictive RLS policies from other tables"}
+  - {id: CVE-2026-116310, cvss: 4.3, component: core, fixed: ["18.7", "17.12"], title: "COPY error context uses freed field storage"}
+  - {id: CVE-2026-116309, cvss: 8.8, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "plperl blessed-reference type confusion"}
+  - {id: CVE-2026-116308, cvss: 4.3, component: contrib, module: dict_int, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "dict_int reads beyond zero-length tokens"}
+  - {id: CVE-2026-116307, cvss: 8.8, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "plperl prepared-query use-after-free allows code execution"}
+  - {id: CVE-2026-116306, cvss: 8.8, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "Composite-type change during field assignment allows code execution"}
+  - {id: CVE-2026-116304, cvss: 8.8, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "Parallel RECORD typmod use-after-free allows code execution"}
+  - {id: CVE-2026-116303, cvss: 3.1, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "FK and JSON conversions bypass EXECUTE privilege on casts"}
+  - {id: CVE-2026-19385, cvss: 8.8, component: client, fixed: ["18.6", "17.11", "16.15", "15.19"], title: "pg_dump heap buffer overflow allows code execution"}
+  - {id: CVE-2026-18447, cvss: 8.8, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "Output parameter type confusion allows code execution"}
+  - {id: CVE-2026-18408, cvss: 8.8, component: client, fixed: ["18.6", "17.11", "16.15", "15.19"], title: "psql \\unrestrict lets origin superuser run code in the client"}
+  - {id: CVE-2026-18024, cvss: 4.3, component: core, fixed: ["18.6", "17.11", "16.15", "15.19"], title: "ascii() reads past end of buffer"}
+  - {id: CVE-2026-16241, cvss: 3.8, component: client, fixed: ["18.6", "17.11", "16.15", "15.19"], title: "ECPG integer underflow can crash the client"}
+  - {id: CVE-2026-16240, cvss: 3.7, component: client, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "pg_basebackup can use manifest content as a format string"}
+  - {id: CVE-2026-16239, cvss: 8.8, component: core, fixed: ["18.6", "17.11", "16.15", "15.19"], title: "Cursor CLOSE + DECLARE type confusion allows code execution"}
+  - {id: CVE-2026-16238, cvss: 8.8, component: core, fixed: ["18.6"], title: "pg_restore_attribute_stats() type confusion allows code execution"}
+  - {id: CVE-2026-16237, cvss: 5.4, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "INSERT ... ON CONFLICT bypasses updatable-view WHERE condition"}
+  - {id: CVE-2026-15742, cvss: 8.8, component: contrib, module: fuzzystrmatch, fixed: ["18.6", "17.11", "16.15", "15.19"], title: "fuzzystrmatch integer wraparound allows arbitrary writes"}
+  - {id: CVE-2026-15741, cvss: 8.8, component: core, fixed: ["18.6", "17.11", "16.15", "15.19"], title: "Expression deparse allows SQL injection via EXTRACT argument"}
+  - {id: CVE-2026-14681, cvss: 4.2, component: core, fixed: ["18.6", "17.11"], title: "GSSAPI encryption not properly enforced alongside SSL"}
+  - {id: CVE-2026-14680, cvss: 8.8, component: core, fixed: ["18.6", "17.11", "16.15", "15.19"], title: "Type confusion via \"internal\" arguments"}
+  - {id: CVE-2026-14679, cvss: 8.2, component: core, fixed: ["18.6", "17.11", "16.15", "15.19"], title: "Stack buffer overflow in argument match"}
+  - {id: CVE-2026-14678, cvss: 4.3, component: contrib, module: pg_trgm, fixed: ["18.6", "17.11", "16.15", "15.19"], title: "pg_trgm picksplit reads past end of buffer"}
+  - {id: CVE-2026-14677, cvss: 8.8, component: core, fixed: ["18.6", "17.11", "16.15", "15.19"], title: "32-bit pltcl and plperl undersize allocations"}
+  - {id: CVE-2026-14676, cvss: 8.8, component: contrib, module: pg_stat_statements, fixed: ["18.6"], title: "pg_stat_statements heap buffer overflow allows code execution"}
+  - {id: CVE-2026-14673, cvss: 3.8, component: contrib, module: amcheck, fixed: ["18.6", "16.15", "15.19"], title: "amcheck does not clear untrusted search path"}
+  - {id: CVE-2026-14672, cvss: 5.3, component: core, fixed: ["18.6", "17.11", "16.15"], title: "Non-default scram_iterations reveals whether a user exists"}
+  - {id: CVE-2026-14671, cvss: 8.8, component: contrib, module: refint, fixed: ["18.6", "17.11", "16.15", "15.19"], title: "refint plan cache type confusion allows code execution"}
+  - {id: CVE-2026-14670, cvss: 8.8, component: core, fixed: ["18.6", "17.11", "16.15", "15.19"], title: "plperl tied object heap buffer overflow allows code execution"}
+  - {id: CVE-2026-14669, cvss: 8.8, component: core, fixed: ["18.6", "17.11", "16.15", "15.19"], title: "to_char heap buffer overflow allows code execution"}
+  - {id: CVE-2026-14668, cvss: 8.1, component: core, fixed: ["18.6", "17.11", "16.15", "15.19"], title: "ctid type confusion in selectivity estimator discloses memory"}
+  - {id: CVE-2026-14666, cvss: 4.2, component: core, fixed: ["18.6", "17.11", "16.15", "15.19"], title: "Row security caching disregards role modifications"}
+  - {id: CVE-2026-14664, cvss: 8.8, component: core, fixed: ["18.6", "17.11", "16.15", "15.19"], title: "regexp heap buffer overflow allows code execution"}
+  - {id: CVE-2026-14663, cvss: 6.5, component: contrib, module: pgcrypto, fixed: ["18.6", "17.11", "16.15", "15.19"], title: "pgcrypto silently uses cleartext for OpenSSL-disabled ciphers"}
+  - {id: CVE-2026-14662, cvss: 8.8, component: core, fixed: ["18.6", "17.11", "16.15", "15.19"], title: "tsvector and tsquery undersize allocations"}
+  - {id: CVE-2026-14661, cvss: 8.1, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "dblink and subscriptions can append to arbitrary files"}
+  - {id: CVE-2026-6638, cvss: 3.7, component: core, fixed: ["18.4", "17.10", "16.14"], title: "REFRESH PUBLICATION allows SQL injection via table name"}
+  - {id: CVE-2026-6637, cvss: 8.8, component: contrib, module: refint, fixed: ["18.4", "17.10", "16.14", "15.18"], title: "refint stack buffer overflow and SQL injection"}
+  - {id: CVE-2026-6575, cvss: 4.3, component: core, fixed: ["18.4"], title: "pg_restore_attribute_stats values can read past stats array"}
+  - {id: CVE-2026-6479, cvss: 7.5, component: core, fixed: ["18.4", "17.10", "16.14", "15.18"], title: "SSL/GSS init uncontrolled recursion causes denial of service"}
+  - {id: CVE-2026-6478, cvss: 6.5, component: core, fixed: ["18.4", "17.10", "16.14", "15.18"], title: "MD5-hashed passwords disclosed via timing channel"}
+  - {id: CVE-2026-6477, cvss: 8.8, component: client, fixed: ["18.4", "17.10", "16.14", "15.18"], title: "libpq lo_* functions let the server overwrite client memory"}
+  - {id: CVE-2026-6476, cvss: 7.2, component: client, fixed: ["18.4", "17.10"], title: "pg_createsubscriber SQL injection via subscription name"}
+  - {id: CVE-2026-6475, cvss: 8.8, component: client, fixed: ["18.4", "17.10", "16.14", "15.18"], title: "pg_basebackup and pg_rewind can overwrite unrelated files"}
+  - {id: CVE-2026-6474, cvss: 4.3, component: core, fixed: ["18.4", "17.10", "16.14", "15.18"], title: "timeofday() can disclose server memory"}
+  - {id: CVE-2026-6473, cvss: 8.8, component: core, fixed: ["18.4", "17.10", "16.14", "15.18"], title: "Server undersizes allocations via integer wraparound"}
+  - {id: CVE-2026-6472, cvss: 5.4, component: core, fixed: ["18.4", "17.10", "16.14", "15.18"], title: "CREATE TYPE does not check multirange schema privilege"}
+  - {id: CVE-2026-6471, cvss: 7.2, component: core, fixed: ["18.6", "17.11", "16.15", "15.19"], title: "Logical decoding can dlopen an arbitrary file"}
+  - {id: CVE-2026-6470, cvss: 4.3, component: core, fixed: ["18.6", "17.11", "16.15", "15.19"], title: "Type USAGE privilege not checked"}
+  - {id: CVE-2026-6469, cvss: 3.8, component: core, fixed: ["18.6", "17.11", "16.15", "15.19"], title: "ALTER TYPE resets extended statistics ownership"}
+  - {id: CVE-2026-6467, cvss: 7.2, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "Extension script schema mishandling executes arbitrary SQL"}
+  - {id: CVE-2026-6464, cvss: 8.1, component: client, fixed: ["18.6", "17.11", "16.15", "15.19"], title: "psql COPY FROM STDIN failure runs data lines as commands"}
+  - {id: CVE-2026-6460, cvss: 8.8, component: core, fixed: ["18.7", "17.12", "16.16", "15.20"], title: "Type confusion after ALTER ... SET DATA TYPE allows code execution"}
+  - {id: CVE-2025-12818, cvss: 5.9, component: core, fixed: ["18.1", "17.7", "16.11", "15.15"], title: "libpq undersizes allocations via integer wraparound"}
+  - {id: CVE-2025-12817, cvss: 3.1, component: core, fixed: ["18.1", "17.7", "16.11", "15.15"], title: "CREATE STATISTICS does not check schema CREATE privilege"}
+  - {id: CVE-2025-8715, cvss: 8.8, component: client, fixed: ["17.6", "16.10", "15.14"], title: "pg_dump newline in object name runs code in psql and restore target"}
+  - {id: CVE-2025-8714, cvss: 8.8, component: client, fixed: ["17.6", "16.10", "15.14"], title: "pg_dump lets origin superuser run code in the psql client"}
+  - {id: CVE-2025-8713, cvss: 3.1, component: core, fixed: ["17.6", "16.10", "15.14"], title: "Optimizer statistics can expose sampled data"}
+  - {id: CVE-2025-4207, cvss: 5.9, component: core, fixed: ["17.5", "16.9", "15.13"], title: "GB18030 validation can read one byte past allocation"}
+  - {id: CVE-2025-1094, cvss: 8.1, component: client, fixed: ["17.3", "16.7", "15.11"], title: "Quoting APIs miss quoting syntax in invalidly encoded text"}

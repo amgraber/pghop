@@ -1,0 +1,28 @@
+product: postgis
+extension: postgis
+family: [postgis_raster, postgis_topology, postgis_sfcgal, postgis_tiger_geocoder, address_standardizer, address_standardizer_data_us]
+as_of: 2026-12-23
+coverage: >-
+  Four CVEs found by hand, so expect gaps. Fixed versions on the 3.4 to 3.6 branches were matched from
+  PostGIS release notes, not from the CVE records.
+lines:
+  - {line: "3.7", latest: "3.7.1", pg: [14, 19], drops: [address_standardizer, address_standardizer_data_us],
+     notes: "3.7 needs GEOS 3.10+. address_standardizer moved to its own project."}
+  - {line: "3.6", latest: "3.6.5", pg: [12, 18]}
+  - {line: "3.5", latest: "3.5.8", pg: [12, 18]}
+  - {line: "3.4", latest: "3.4.7", pg: [12, 17]}
+lines_source: https://github.com/postgis/postgis/blob/master/NEWS
+update_sql: SELECT postgis_extensions_upgrade();
+bugs:
+  - id: POSTGIS-6173
+    severity: medium
+    title: Geography index scans can miss matches at 180 degrees and the poles
+    fixed: ["3.7.1", "3.6.5", "3.5.8"]
+    probe: geography
+    action: After updating, REINDEX geography indexes. Stored shapes touching 180 degrees or a pole need an extra UPDATE first; see the release notes.
+    source: https://github.com/postgis/postgis/blob/stable-3.7/NEWS
+cves:
+  - {id: CVE-2026-144604, cvss: 7.1, component: contrib, module: postgis_raster, fixed: ["3.7.1", "3.6.5", "3.5.8"], title: "ST_Reclass out-of-bounds read can crash the server", source: "https://osv.dev/vulnerability/CVE-2026-144604"}
+  - {id: CVE-2026-144603, cvss: 7.6, component: contrib, module: postgis_raster, fixed: ["3.7.0", "3.5.8", "3.4.7"], unconfirmed: ["3.6"], title: "Integer overflow creating raster bands", source: "https://radar.offseq.com/threat/cve-2026-144603-integer-overflow-or-wraparound-in-postgis-postgis-7ac8144555d5d433"}
+  - {id: CVE-2026-73515, cvss: 8.1, component: core, fixed: ["3.7.0", "3.5.8", "3.4.7"], unconfirmed: ["3.6"], title: "Out-of-bounds read in FlatGeobuf parsing", source: "https://cvefocus.com/cve/CVE-2026-73515"}
+  - {id: CVE-2026-90775, component: contrib, module: address_standardizer, fixed: ["3.7.1", "3.5.8", "3.4.7"], unconfirmed: ["3.6"], title: "address_standardizer rule weight can crash a backend", source: "https://www.sentinelone.com/vulnerability-database/cve-2026-90775/"}
