@@ -1,0 +1,8 @@
+version: "2"
+linters:
+  enable: [bodyclose, errorlint, gosec, misspell, unconvert, unparam]
+  settings:
+    gosec:
+      excludes: [G204, G301, G304, G306, G703] # running the editor and writing files the user names is the job
+  exclusions:
+    presets: [std-error-handling]

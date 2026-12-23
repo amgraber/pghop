@@ -1,0 +1,155 @@
+package rules
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+// Format writes a rules file in one fixed layout: one line per release line and CVE, so a
+// change to one entry is a one-line diff. Parse(Format(d)) gives back d.
+func Format(d *Doc) []byte {
+	b := &bytes.Buffer{}
+	field := func(k, v string) {
+		if v != "" {
+			fmt.Fprintf(b, "%s: %s\n", k, quote(v))
+		}
+	}
+	field("product", d.Product)
+	field("extension", d.Extension)
+	if len(d.Family) > 0 {
+		fmt.Fprintf(b, "family: %s\n", list(d.Family))
+	}
+	field("as_of", d.AsOf)
+	field("coverage", d.Coverage)
+	b.WriteString("\nlines:\n")
+	for _, l := range d.Lines {
+		m := flow{}
+		m.str("line", l.Line)
+		m.str("latest", l.Latest)
+		m.str("eol", l.EOL)
+		if len(l.PG) == 2 {
+			m.raw("pg", fmt.Sprintf("[%d, %d]", l.PG[0], l.PG[1]))
+		}
+		if v := l.Libs["geos"]; v != "" {
+			m.raw("libs", "{geos: "+quote(v)+"}")
+		}
+		if l.Breaking {
+			m.raw("breaking", "true")
+		}
+		m.list("drops", l.Drops)
+		m.str("notes", l.Notes)
+		fmt.Fprintf(b, "  - %s\n", m)
+	}
+	field("lines_source", d.LinesSource)
+	if len(d.Bundled) > 0 {
+		b.WriteString("\n# Extensions shipped with PostgreSQL itself. Their fixes arrive with the server packages.\nbundled:\n")
+		for _, x := range d.Bundled {
+			fmt.Fprintf(b, "  - %s\n", quote(x))
+		}
+	}
+	if len(d.Bugs) > 0 {
+		b.WriteString("\n# Known bugs that are not CVEs. \"probe\" names a check compiled into pghop, never SQL.\nbugs:\n")
+		for _, a := range d.Bugs {
+			block(b, a.pairs())
+		}
+	}
+	if len(d.MajorChanges) > 0 {
+		b.WriteString("\n# Things to handle when an upgrade crosses into a major version.\nmajor_changes:\n")
+		for _, c := range d.MajorChanges {
+			m := flow{}
+			m.raw("major", strconv.Itoa(c.Major))
+			if len(c.From) == 2 {
+				m.raw("from", fmt.Sprintf("[%d, %d]", c.From[0], c.From[1]))
+			}
+			m.str("id", c.ID)
+			m.str("level", c.Level)
+			m.str("extension", c.Extension)
+			m.list("settings", c.Settings)
+			m.str("probe", c.Probe)
+			m.str("title", c.Title)
+			m.str("action", c.Action)
+			m.str("source", c.Source)
+			block(b, m)
+		}
+	}
+	b.WriteString("\n")
+	if d.CVEsFrom > 0 {
+		fmt.Fprintf(b, "cves_from: %d\n", d.CVEsFrom)
+	}
+	field("cves_source", d.CVEsSource)
+	if len(d.CVEs) > 0 {
+		b.WriteString("cves:\n")
+		for _, a := range d.CVEs {
+			fmt.Fprintf(b, "  - %s\n", a.pairs())
+		}
+	}
+	return b.Bytes()
+}
+
+func (a Advisory) pairs() flow {
+	m := flow{}
+	m.str("id", a.ID)
+	if a.CVSS > 0 {
+		m.raw("cvss", strconv.FormatFloat(a.CVSS, 'f', 1, 64))
+	}
+	m.str("severity", a.Severity)
+	m.str("component", a.Component)
+	m.str("module", a.Module)
+	m.str("introduced", a.Introduced)
+	m.list("fixed", a.Fixed)
+	m.list("unconfirmed", a.Unconfirmed)
+	m.str("title", a.Title)
+	m.str("probe", a.Probe)
+	m.str("action", a.Action)
+	m.str("source", a.Source)
+	return m
+}
+
+type flow [][2]string
+
+func (f *flow) raw(k, v string) { *f = append(*f, [2]string{k, v}) }
+func (f *flow) str(k, v string) {
+	if v != "" {
+		f.raw(k, quote(v))
+	}
+}
+func (f *flow) list(k string, v []string) {
+	if len(v) > 0 {
+		f.raw(k, list(v))
+	}
+}
+func (f flow) String() string {
+	var out []string
+	for _, p := range f {
+		out = append(out, p[0]+": "+p[1])
+	}
+	return "{" + strings.Join(out, ", ") + "}"
+}
+
+func block(b *bytes.Buffer, f flow) {
+	mark := "- "
+	for _, p := range f {
+		fmt.Fprintf(b, "  %s%s: %s\n", mark, p[0], p[1])
+		mark = "  "
+	}
+}
+
+func list(v []string) string {
+	q := make([]string, len(v))
+	for i, s := range v {
+		q[i] = quote(s)
+	}
+	return "[" + strings.Join(q, ", ") + "]"
+}
+
+// quote writes a JSON string, which is also a YAML double-quoted string.
+func quote(s string) string {
+	b := &bytes.Buffer{}
+	e := json.NewEncoder(b)
+	e.SetEscapeHTML(false)
+	_ = e.Encode(s) // a string always encodes
+	return strings.TrimSuffix(b.String(), "\n")
+}

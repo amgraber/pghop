@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -50,6 +52,15 @@ func Open(url string) (Store, error) {
 	return o(url)
 }
 
+// Redact removes the password from a store URL so it can be printed.
+func Redact(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "the given store"
+	}
+	return u.Redacted()
+}
+
 func init() {
 	Register("builtin", func(string) (Store, error) { return builtin{}, nil })
 	Register("file", func(u string) (Store, error) {
@@ -64,6 +75,9 @@ func init() {
 	}
 	Register("postgres", pg)
 	Register("postgresql", pg)
+	Register("https", openFeed)
+	Register("http", openFeed)
+	Register("feed", func(string) (Store, error) { return openFeed(FeedURL) })
 }
 
 //go:embed data/*.yaml
@@ -114,7 +128,12 @@ func (d dir) Save(_ context.Context, files map[string][]byte) error {
 		return err
 	}
 	for name, b := range files {
-		if err := os.WriteFile(filepath.Join(string(d), filepath.Base(name)+".yaml"), b, 0o644); err != nil {
+		path := filepath.Join(string(d), filepath.Base(name)+".yaml")
+		tmp := path + ".tmp"
+		if err := os.WriteFile(tmp, b, 0o644); err != nil {
+			return err
+		}
+		if err := os.Rename(tmp, path); err != nil { // a crash never leaves half a file
 			return err
 		}
 	}
@@ -134,8 +153,8 @@ var postgresDialect = dialect{
 	upsert: `INSERT INTO pghop_rules (product, body) VALUES ($1, $2)
 		ON CONFLICT (product) DO UPDATE SET body = excluded.body, updated_at = now()`,
 	missing: func(err error) bool {
-		e, ok := err.(*pq.Error)
-		return ok && e.Code == "42P01"
+		var e *pq.Error
+		return errors.As(err, &e) && e.Code == "42P01"
 	},
 }
 

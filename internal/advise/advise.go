@@ -8,9 +8,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lib/pq"
+
 	"github.com/amgraber/pghop/internal/inspect"
-	"github.com/amgraber/pghop/internal/rules"
-	"github.com/amgraber/pghop/internal/version"
+	"github.com/amgraber/pghop/rules"
+	"github.com/amgraber/pghop/version"
 )
 
 // Finding is one thing the user should know about the running cluster.
@@ -50,6 +52,7 @@ type Plan struct {
 
 // Report is the full result.
 type Report struct {
+	Format   int       `json:"format"` // raised when a field changes meaning or goes away
 	Server   string    `json:"server"`
 	Version  string    `json:"version"`
 	Findings []Finding `json:"findings"`
@@ -72,7 +75,7 @@ func Analyze(s *inspect.Snapshot, r *rules.Set, target int, now time.Time) (*Rep
 		return nil, fmt.Errorf("the rules have no data for PostgreSQL %d; update the rules", major)
 	}
 	exts := collect(s)
-	rep := &Report{Server: s.FullVersion, Version: s.Version}
+	rep := &Report{Format: 1, Server: s.FullVersion, Version: s.Version}
 	rep.Findings = append(serverFindings(s, r, line, exts, now), extensionFindings(s, r, exts)...)
 	rep.Findings = append(append(rep.Findings, missingRequirements(s)...), collationFindings(s)...)
 	sort.SliceStable(rep.Findings, func(i, j int) bool {
@@ -283,12 +286,32 @@ func findLine(d *rules.Doc, name string) (rules.Line, bool) {
 	return rules.Line{}, false
 }
 
+// both returns the names in want that are also in have.
+func both(want, have []string) []string {
+	var out []string
+	for _, w := range want {
+		for _, h := range have {
+			if w == h {
+				out = append(out, w)
+			}
+		}
+	}
+	return out
+}
+
+const newerRules = " (This pghop is too old to check whether it applies to you. Update pghop.)"
+
+func known(probe string) bool { return probe == "" || rules.Probes[probe] }
+
 // probe returns whether a named check hits, and the objects it found as db: index.
 func probe(s *inspect.Snapshot, name string) (bool, []string) {
+	if !known(name) {
+		return true, nil // cannot check, so do not hide it
+	}
 	if name == "checksums_off" {
 		return !s.Checksums, nil
 	}
-	var out []string
+	out := append([]string(nil), s.Probes[name]...)
 	for _, d := range s.Databases {
 		key := name
 		if name == "text_index_non_libc" {
@@ -316,11 +339,7 @@ func serverFindings(s *inspect.Snapshot, r *rules.Set, line rules.Line, exts []i
 		out = append(out, Finding{Kind: "update", Product: "PostgreSQL", Severity: "low", Installed: s.Version, FixedIn: line.Latest,
 			Title: "A newer minor release is available", Source: pg.LinesSource})
 	}
-	covered := false
 	for _, a := range pg.CVEs {
-		for _, f := range a.Fixed {
-			covered = covered || version.Major(f) <= version.Major(s.Version)
-		}
 		if a.Module != "" && !has(exts, a.Module) {
 			continue
 		}
@@ -333,7 +352,7 @@ func serverFindings(s *inspect.Snapshot, r *rules.Set, line rules.Line, exts []i
 				Component: a.Component, Title: a.Title, Installed: s.Version, FixedIn: fixed, Source: src})
 		}
 	}
-	if !covered {
+	if version.Major(s.Version) < pg.CVEsFrom {
 		out = append(out, Finding{Kind: "unknown", Product: "PostgreSQL", Severity: "unrated", Installed: s.Version,
 			Title:  fmt.Sprintf("CVEs are not evaluated for PostgreSQL %s, which is too old for the rules", line.Line),
 			Action: "Treat it as vulnerable.", Source: pg.CVEsSource})
@@ -379,6 +398,9 @@ func bugFindings(s *inspect.Snapshot, d *rules.Doc, product, v string, parts int
 			if hit, objs = probe(s, b.Probe); !hit {
 				continue
 			}
+		}
+		if !known(b.Probe) {
+			b.Action += newerRules
 		}
 		out = append(out, Finding{Kind: "bug", ID: b.ID, Product: product, Severity: severity(b), Title: b.Title,
 			Installed: v, FixedIn: fixed, Action: b.Action, Objects: objs, Source: b.Source})
@@ -583,18 +605,29 @@ func plan(s *inspect.Snapshot, r *rules.Set, exts []installed, from, to rules.Li
 	}
 
 	for _, c := range r.Postgres.MajorChanges {
-		if c.Major <= src || c.Major > dst {
+		if c.Major != 0 && (c.Major <= src || c.Major > dst) {
+			continue
+		}
+		if len(c.From) == 2 && (src < c.From[0] || src > c.From[1]) {
 			continue
 		}
 		if c.Extension != "" && !has(exts, c.Extension) {
 			continue
 		}
 		var objs []string
+		if len(c.Settings) > 0 {
+			if objs = both(c.Settings, s.Settings); len(objs) == 0 {
+				continue
+			}
+		}
 		if c.Probe != "" {
 			var hit bool
 			if hit, objs = probe(s, c.Probe); !hit {
 				continue
 			}
+		}
+		if !known(c.Probe) {
+			c.Action += newerRules
 		}
 		action := c.Action
 		if deps := dependents(exts, c.Extension, nil); c.Extension != "" && len(deps) > 0 {
@@ -659,7 +692,10 @@ func number(v string) string {
 
 func update(d *rules.Doc, l rules.Line, dbs []string) []string {
 	out := []string{fmt.Sprintf("-- install the %s %s package first, then in: %s", d.Product, l.Latest, strings.Join(dbs, ", "))}
-	return append(out, strings.ReplaceAll(d.UpdateSQL, "{version}", l.Latest))
+	if d.Extension == "postgis" { // updates the whole PostGIS family in one go
+		return append(out, "SELECT postgis_extensions_upgrade();")
+	}
+	return append(out, fmt.Sprintf("ALTER EXTENSION %s UPDATE TO '%s';", pq.QuoteIdentifier(d.Extension), l.Latest))
 }
 
 func notes(s *inspect.Snapshot, r *rules.Set, exts []installed, now time.Time) []string {

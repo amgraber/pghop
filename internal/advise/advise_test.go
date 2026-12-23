@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/amgraber/pghop/internal/inspect"
-	"github.com/amgraber/pghop/internal/rules"
+	"github.com/amgraber/pghop/rules"
 )
 
 var now = time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
@@ -120,10 +120,13 @@ func TestContribCVEsNeedTheModule(t *testing.T) {
 func TestEOLMajorIsNotReportedClean(t *testing.T) {
 	r := analyze(t, snap("14.25", nil), 0)
 	want(t, ids(r), "eol", true)
-	want(t, ids(r), "unknown", true)
 	if r.Plan.Target != "18.7" {
 		t.Errorf("target = %s, want 18.7", r.Plan.Target)
 	}
+}
+
+func TestMajorsBeforeTheRulesAreNotReportedClean(t *testing.T) {
+	want(t, ids(analyze(t, snap("13.23", nil), 0)), "unknown", true)
 }
 
 func TestExtensionIsUpdatedBeforeAndStaysOffBreakingRelease(t *testing.T) {

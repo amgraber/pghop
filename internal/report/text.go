@@ -4,7 +4,9 @@ package report
 import (
 	"fmt"
 	"io"
+	"reflect"
 	"strings"
+	"unicode"
 
 	"github.com/amgraber/pghop/internal/advise"
 )
@@ -13,6 +15,7 @@ const topCVEs = 5
 
 // Text writes a terminal report. all lists every CVE instead of the worst few.
 func Text(w io.Writer, r *advise.Report, all bool) error {
+	r = clean(r)
 	b := &strings.Builder{}
 	fmt.Fprintf(b, "PostgreSQL %s\n", r.Version)
 	var cves, rest []advise.Finding
@@ -112,4 +115,44 @@ func objects(b *strings.Builder, objs []string) {
 		}
 		fmt.Fprintf(b, "      * %s\n", o)
 	}
+}
+
+// clean returns a copy with control and text-direction characters replaced. Names come from
+// the scanned database and text from the rules, and neither may move the cursor or fake a line.
+func clean(r *advise.Report) *advise.Report {
+	return copyClean(reflect.ValueOf(r)).Interface().(*advise.Report)
+}
+
+func copyClean(v reflect.Value) reflect.Value {
+	out := reflect.New(v.Type()).Elem()
+	switch v.Kind() {
+	case reflect.String:
+		out.SetString(strings.Map(func(c rune) rune {
+			if unicode.IsControl(c) || unicode.Is(unicode.Bidi_Control, c) {
+				return '?'
+			}
+			return c
+		}, v.String()))
+	case reflect.Pointer:
+		if v.IsNil() {
+			return v
+		}
+		out.Set(reflect.New(v.Type().Elem()))
+		out.Elem().Set(copyClean(v.Elem()))
+	case reflect.Struct:
+		for i := 0; i < v.NumField(); i++ {
+			out.Field(i).Set(copyClean(v.Field(i)))
+		}
+	case reflect.Slice:
+		if v.IsNil() {
+			return v
+		}
+		out.Set(reflect.MakeSlice(v.Type(), v.Len(), v.Len()))
+		for i := 0; i < v.Len(); i++ {
+			out.Index(i).Set(copyClean(v.Index(i)))
+		}
+	default:
+		return v
+	}
+	return out
 }

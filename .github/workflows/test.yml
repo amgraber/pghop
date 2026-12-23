@@ -1,25 +1,57 @@
 name: test
-on: [push, pull_request]
-permissions:
-  contents: read
+on:
+  push: {branches: [main]}
+  pull_request:
+  schedule: [{cron: "23 4 * * 1"}] # catches new Go vulnerabilities and PostgreSQL releases
+permissions: {contents: read}
 jobs:
-  test:
+  unit:
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version: stable}
+      - name: go.sum matches the public checksum database
+        run: rm go.sum && go mod tidy && git diff --exit-code
+      - run: go test -race ./...
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
+        with: {version: v2.14.0}
+  server:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: {pg: [14, 15, 16, 17, 18, 19]}
     services:
       postgres:
-        image: postgres:18
+        image: postgres:${{ matrix.pg }}
         env: {POSTGRES_HOST_AUTH_METHOD: trust}
         ports: ["5432:5432"]
         options: --health-cmd pg_isready --health-interval 5s --health-retries 10
     env:
       PGHOP_TEST_DSN: postgres://postgres@localhost/postgres?sslmode=disable
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with: {go-version-file: go.mod}
-      - name: go.sum matches the public checksum database
-        run: rm go.sum && go mod tidy && git diff --exit-code
-      - run: test -z "$(gofmt -l .)"
-      - run: go vet ./...
-      - run: go test ./...
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version: stable}
+      - run: go test -count=1 ./...
       - run: go run ./cmd/pghop check --dsn "$PGHOP_TEST_DSN"
+  upgrade:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version: stable}
+      - name: Install PostgreSQL 14, 16, 18 and 19 with pgvector
+        run: |
+          sudo apt-get update && sudo apt-get install -y postgresql-common
+          sudo sed -i 's/^#\?create_main_cluster.*/create_main_cluster = false/' /etc/postgresql-common/createcluster.conf
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          for v in 14 16 18 19; do sudo apt-get install -y postgresql-$v postgresql-$v-pgvector; done
+      - run: go build -o pghop ./cmd/pghop
+      - name: Follow pghop's plan through real upgrades
+        run: |
+          for p in "14 18" "14 19" "16 18" "16 19" "18 19"; do
+            set -- $p
+            test/upgrade.sh /usr/lib/postgresql/$1/bin /usr/lib/postgresql/$2/bin
+          done

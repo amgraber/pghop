@@ -11,15 +11,24 @@ import (
 	"github.com/lib/pq"
 )
 
+// Format is the snapshot layout this version writes and the newest it can read.
+const Format = 1
+
 // Snapshot is everything the analysis uses. It holds no table data, only
 // versions, extension names and index names.
 type Snapshot struct {
-	Version     string     `json:"version"`      // "16.16"
-	FullVersion string     `json:"full_version"` // version()
-	Checksums   bool       `json:"checksums"`
-	Managed     string     `json:"managed,omitempty"`
-	Databases   []Database `json:"databases"`
-	Skipped     []string   `json:"skipped,omitempty"` // databases that could not be read
+	Format      int    `json:"format"`
+	Version     string `json:"version"`      // "16.16"
+	FullVersion string `json:"full_version"` // version()
+	Checksums   bool   `json:"checksums"`
+	Managed     string `json:"managed,omitempty"`
+	// Settings names the settings changed from their defaults. Values are left out because
+	// they can hold secrets.
+	Settings []string `json:"settings,omitempty"`
+	// Probes holds cluster-wide checks: probe name to what it found.
+	Probes    map[string][]string `json:"probes,omitempty"`
+	Databases []Database          `json:"databases"`
+	Skipped   []string            `json:"skipped,omitempty"` // databases that could not be read
 }
 
 // Database holds one database's extensions and probe hits.
@@ -69,15 +78,73 @@ const textIndex = `(o.opcname IN ('gin_trgm_ops', 'gist_trgm_ops', 'tsvector_ops
 	OR pg_get_indexdef(i.indexrelid) ~* 'to_tsvector')`
 
 // Probe names must match rules.Probes.
+const order = ` ORDER BY 1`
+
 var probes = map[string]string{
-	"gin":                 `am.amname = 'gin'`,
-	"gist_trgm":           `o.opcname = 'gist_trgm_ops'`,
-	"btree_bpchar":        `am.amname = 'btree' AND a.atttypid = 'bpchar'::regtype AND a.atttypmod = -1`,
-	"btree_gist_inet":     `am.amname = 'gist' AND o.opcname IN ('gist_inet_ops', 'gist_cidr_ops')`,
-	"text_index":          textIndex,
-	"fuzzystrmatch_index": `pg_get_indexdef(i.indexrelid) ~* '(metaphone|soundex|difference)\('`,
-	"hnsw":                `am.amname = 'hnsw'`,
-	"geography":           `o.opcname ~ 'geography'`,
+	"gin":                 indexes + `am.amname = 'gin'` + order,
+	"gist_trgm":           indexes + `o.opcname = 'gist_trgm_ops'` + order,
+	"btree_bpchar":        indexes + `am.amname = 'btree' AND a.atttypid = 'bpchar'::regtype AND a.atttypmod = -1` + order,
+	"btree_gist_inet":     indexes + `am.amname = 'gist' AND o.opcname IN ('gist_inet_ops', 'gist_cidr_ops')` + order,
+	"text_index":          indexes + textIndex + order,
+	"fuzzystrmatch_index": indexes + `pg_get_indexdef(i.indexrelid) ~* '(metaphone|soundex|difference)\('` + order,
+	"hnsw":                indexes + `am.amname = 'hnsw'` + order,
+	"geography":           indexes + `o.opcname ~ 'geography'` + order,
+	"gist":                indexes + `am.amname = 'gist'` + order,
+	"brin":                indexes + `am.amname = 'brin'` + order,
+	"btree_interval":      indexes + `am.amname = 'btree' AND a.atttypid = 'interval'::regtype` + order,
+	"btree_gist_float":    indexes + `am.amname = 'gist' AND o.opcname IN ('gist_float4_ops', 'gist_float8_ops')` + order,
+	"ltree_index":         indexes + `o.opcname ~ 'ltree'` + order,
+	"reg_columns":         typeColumns(`'regcollation', 'regconfig', 'regdictionary', 'regnamespace', 'regoper', 'regoperator', 'regproc', 'regprocedure'`),
+	"aclitem_columns":     typeColumns(`'aclitem'`),
+	// A child column that allows NULL where its parent does not. pg_upgrade to 18 or later stops on it.
+	"not_null_inheritance": `SELECT format('%I.%I.%I', n.nspname, c.relname, ac.attname)
+		FROM pg_inherits i JOIN pg_attribute ac ON ac.attrelid = i.inhrelid
+		JOIN pg_attribute ap ON ap.attrelid = i.inhparent AND ap.attname = ac.attname
+		JOIN pg_class c ON c.oid = ac.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE ap.attnum > 0 AND ap.attnotnull AND NOT ac.attnotnull AND NOT ac.attisdropped ORDER BY 1`,
+}
+
+// settings lists what the config files, the command line or ALTER DATABASE/ROLE changed.
+const settings = `
+SELECT CASE WHEN name = 'standard_conforming_strings' AND setting = 'off' THEN name || '=off' ELSE name END
+FROM pg_settings WHERE source NOT IN ('default', 'override', 'client', 'session')
+UNION
+SELECT CASE WHEN c = 'standard_conforming_strings=off' THEN c ELSE split_part(c, '=', 1) END
+FROM pg_db_role_setting, unnest(setconfig) c
+ORDER BY 1`
+
+var clusterProbes = map[string]string{
+	"prepared_xacts":   `SELECT gid || ' in ' || database FROM pg_prepared_xacts ORDER BY 1`,
+	"closed_databases": `SELECT datname::text FROM pg_database WHERE NOT datallowconn AND datname <> 'template0' ORDER BY 1`,
+	"logical_slots":    `SELECT slot_name::text FROM pg_replication_slots WHERE slot_type = 'logical' AND NOT temporary ORDER BY 1`,
+	"standbys": `SELECT coalesce(nullif(r.application_name, ''), 'unnamed') FROM pg_stat_replication r
+		WHERE NOT EXISTS (SELECT FROM pg_replication_slots s WHERE s.active_pid = r.pid AND s.slot_type = 'logical')
+		AND r.application_name <> 'pg_basebackup' ORDER BY 1`,
+	"newline_names": `SELECT quote_literal(n) FROM (SELECT datname::text FROM pg_database UNION SELECT rolname::text FROM pg_roles
+		UNION SELECT spcname::text FROM pg_tablespace) x(n) WHERE n ~ '[\r\n]' ORDER BY 1`,
+}
+
+// typeColumns finds stored columns of a type, also through domains, arrays, ranges and
+// composite types, the way pg_upgrade does.
+func typeColumns(names string) string {
+	return `
+WITH RECURSIVE oids AS (
+	SELECT t.oid FROM pg_type t WHERE t.typnamespace = 'pg_catalog'::regnamespace AND t.typname IN (` + names + `)
+	UNION
+	SELECT * FROM (
+		WITH x AS (SELECT oid FROM oids)
+		SELECT t.oid FROM pg_type t, x WHERE t.typbasetype = x.oid AND t.typtype = 'd'
+		UNION ALL SELECT t.oid FROM pg_type t, x WHERE t.typelem = x.oid AND t.typtype = 'b'
+		UNION ALL SELECT t.oid FROM pg_type t, pg_class c, pg_attribute a, x
+			WHERE t.typtype = 'c' AND t.oid = c.reltype AND c.oid = a.attrelid AND NOT a.attisdropped AND a.atttypid = x.oid
+		UNION ALL SELECT t.oid FROM pg_type t, pg_range r, x WHERE t.typtype = 'r' AND r.rngtypid = t.oid AND r.rngsubtype = x.oid
+	) y
+)
+SELECT format('%I.%I.%I', n.nspname, c.relname, a.attname)
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_attribute a ON a.attrelid = c.oid
+WHERE NOT a.attisdropped AND a.atttypid IN (SELECT oid FROM oids) AND c.relkind IN ('r', 'm', 'i')
+AND n.nspname !~ '^pg_(toast_)?temp_' AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+ORDER BY 1`
 }
 
 // Cluster inspects every connectable database reachable with the given DSN.
@@ -89,7 +156,7 @@ func Cluster(ctx context.Context, dsn string) (*Snapshot, error) {
 	defer db.Close()
 	var num int
 	var checksums string
-	s := &Snapshot{}
+	s := &Snapshot{Format: Format}
 	err = db.QueryRowContext(ctx, `SELECT current_setting('server_version_num')::int, version(),
 		current_setting('data_checksums')`).Scan(&num, &s.FullVersion, &checksums)
 	if err != nil {
@@ -106,6 +173,19 @@ func Cluster(ctx context.Context, dsn string) (*Snapshot, error) {
 		WHEN name LIKE 'azure.%' THEN 'Azure Database' END
 		FROM pg_settings WHERE name ~ '^(rds|cloudsql|azure)\.' LIMIT 1), '')`).Scan(&s.Managed); err != nil {
 		return nil, err
+	}
+	if s.Settings, err = strs(ctx, db, settings); err != nil {
+		return nil, fmt.Errorf("settings: %w", err)
+	}
+	s.Probes = map[string][]string{}
+	for p, q := range clusterProbes {
+		hits, err := strs(ctx, db, q)
+		if err != nil {
+			return nil, fmt.Errorf("probe %s: %w", p, err)
+		}
+		if len(hits) > 0 {
+			s.Probes[p] = hits
+		}
 	}
 	names, err := strs(ctx, db, `SELECT datname FROM pg_database WHERE datallowconn AND datname <> 'template1' ORDER BY 1`)
 	if err != nil {
@@ -167,7 +247,7 @@ func database(ctx context.Context, dsn, name string) (*Database, error) {
 		return nil, err
 	}
 	for p, where := range probes {
-		hits, err := strs(ctx, db, indexes+where+` ORDER BY 1`)
+		hits, err := strs(ctx, db, where)
 		if err != nil {
 			return nil, fmt.Errorf("probe %s: %w", p, err)
 		}

@@ -6,16 +6,31 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
+	"os/signal"
+	"runtime/debug"
+	"syscall"
 	"time"
 
 	"github.com/amgraber/pghop/internal/advise"
 	"github.com/amgraber/pghop/internal/inspect"
 	"github.com/amgraber/pghop/internal/report"
-	"github.com/amgraber/pghop/internal/rules"
+	"github.com/amgraber/pghop/rules"
 )
 
+// version is set by the release build.
 var version = "dev"
+
+func buildVersion() string {
+	if version != "dev" {
+		return version
+	}
+	if b, ok := debug.ReadBuildInfo(); ok && b.Main.Version != "" && b.Main.Version != "(devel)" {
+		return b.Main.Version // installed with go install
+	}
+	return version
+}
 
 const usage = `pghop checks a PostgreSQL cluster and suggests an upgrade path. It only reads.
 
@@ -26,12 +41,15 @@ const usage = `pghop checks a PostgreSQL cluster and suggests an upgrade path. I
   pghop version
 
 The DSN defaults to DATABASE_URL, then the usual PG* variables.
---rules URL (or PGHOP_RULES) picks the rules store: builtin:, file:./rules, postgres://...
+--rules URL (or PGHOP_RULES) picks the rules: builtin: (default), feed: (latest published),
+https://.../rules.json, file:./rules or postgres://...
 Exit codes: 0 fine, 1 findings at or above --fail-on, 2 error.
 `
 
 func main() {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	code, err := run(ctx, os.Args[1:])
 	if err != nil {
@@ -52,7 +70,7 @@ func run(ctx context.Context, args []string) (int, error) {
 	case "snapshot":
 		fs := flag.NewFlagSet("snapshot", flag.ContinueOnError)
 		dsn := fs.String("dsn", os.Getenv("DATABASE_URL"), "connection string")
-		if err := fs.Parse(args[1:]); err != nil {
+		if err := parse(fs, args[1:]); err != nil {
 			return 2, err
 		}
 		s, err := inspect.Cluster(ctx, *dsn)
@@ -62,8 +80,8 @@ func run(ctx context.Context, args []string) (int, error) {
 		return 0, printJSON(s)
 	case "rules":
 		return 0, copyRules(ctx, args[1:])
-	case "version":
-		fmt.Println("pghop", version)
+	case "version", "--version":
+		fmt.Println("pghop", buildVersion())
 		return 0, nil
 	case "help", "-h", "--help":
 		fmt.Print(usage)
@@ -81,7 +99,7 @@ func check(ctx context.Context, args []string) (int, error) {
 	format := fs.String("format", "text", "text or json")
 	all := fs.Bool("all", false, "list every CVE")
 	failOn := fs.String("fail-on", "", "exit 1 at this severity or above: low, medium, high, critical")
-	if err := fs.Parse(args); err != nil {
+	if err := parse(fs, args); err != nil {
 		return 2, err
 	}
 	if *format != "text" && *format != "json" {
@@ -106,6 +124,12 @@ func check(ctx context.Context, args []string) (int, error) {
 		}
 		if err := json.Unmarshal(b, &snap); err != nil {
 			return 2, fmt.Errorf("snapshot: %w", err)
+		}
+		if snap == nil || snap.Version == "" {
+			return 2, fmt.Errorf("%s is not a pghop snapshot", *file)
+		}
+		if snap.Format > inspect.Format {
+			return 2, fmt.Errorf("%s was made by a newer pghop; update this one", *file)
 		}
 	} else if snap, err = inspect.Cluster(ctx, *dsn); err != nil {
 		return 2, err
@@ -148,7 +172,7 @@ func copyRules(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("rules copy", flag.ContinueOnError)
 	from := fs.String("from", "builtin:", "source store")
 	to := fs.String("to", "", "destination store")
-	if err := fs.Parse(args[1:]); err != nil {
+	if err := parse(fs, args[1:]); err != nil {
 		return err
 	}
 	if *to == "" {
@@ -169,7 +193,7 @@ func copyRules(ctx context.Context, args []string) error {
 	if err := s.Save(ctx, files); err != nil {
 		return err
 	}
-	fmt.Printf("copied %d rules files\n", len(files))
+	fmt.Printf("copied rules to %s\n", rules.Redact(*to))
 	return nil
 }
 
@@ -177,4 +201,16 @@ func printJSON(v any) error {
 	e := json.NewEncoder(os.Stdout)
 	e.SetIndent("", "  ")
 	return e.Encode(v)
+}
+
+// parse rejects stray arguments, which are usually a flag typed without its dash.
+func parse(fs *flag.FlagSet, args []string) error {
+	fs.SetOutput(io.Discard)
+	if err := fs.Parse(args); err != nil {
+		return fmt.Errorf("%w; try pghop help", err)
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q; try pghop help", fs.Arg(0))
+	}
+	return nil
 }
