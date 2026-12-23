@@ -15,9 +15,10 @@ import (
 func TestEveryProbeIsImplemented(t *testing.T) {
 	derived := []string{"checksums_off", "text_index_non_libc"} // worked out from other fields
 	for p := range rules.Probes {
-		_, a := probes[p]
+		_, a := indexProbes[p]
+		_, c := objectProbes[p]
 		_, b := clusterProbes[p]
-		if !a && !b && !slices.Contains(derived, p) {
+		if !a && !b && !c && !slices.Contains(derived, p) {
 			t.Errorf("rules may ask for %q, but nothing checks it", p)
 		}
 	}

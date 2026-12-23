@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/lib/pq"
 )
@@ -63,45 +64,83 @@ type Extension struct {
 	Libs map[string]string `json:"libs,omitempty"`
 }
 
-const indexes = `
-SELECT DISTINCT format('%I.%I', n.nspname, c.relname)
-FROM pg_index i
-JOIN pg_class c ON c.oid = i.indexrelid
-JOIN pg_namespace n ON n.oid = c.relnamespace
-JOIN pg_am am ON am.oid = c.relam
-CROSS JOIN LATERAL unnest(i.indclass::oid[]) WITH ORDINALITY k(opc, pos)
-JOIN pg_opclass o ON o.oid = k.opc
-JOIN pg_attribute a ON a.attrelid = i.indexrelid AND a.attnum = k.pos
-WHERE n.nspname NOT IN ('pg_catalog', 'pg_toast', 'information_schema') AND `
-
 const textIndex = `(o.opcname IN ('gin_trgm_ops', 'gist_trgm_ops', 'tsvector_ops')
-	OR pg_get_indexdef(i.indexrelid) ~* 'to_tsvector')`
+	OR def.txt ~* 'to_tsvector')`
 
-// Probe names must match rules.Probes.
-const order = ` ORDER BY 1`
+// Probe names must match rules.Probes. An index probe is a condition on one index column.
+var indexProbes = map[string]string{
+	"gin":                 `am.amname = 'gin'`,
+	"gist_trgm":           `o.opcname = 'gist_trgm_ops'`,
+	"btree_bpchar":        `am.amname = 'btree' AND a.atttypid = 'bpchar'::regtype AND a.atttypmod = -1`,
+	"btree_gist_inet":     `am.amname = 'gist' AND o.opcname IN ('gist_inet_ops', 'gist_cidr_ops')`,
+	"text_index":          textIndex,
+	"fuzzystrmatch_index": `def.txt ~* '(metaphone|soundex|difference)\('`,
+	"hnsw":                `am.amname = 'hnsw'`,
+	"geography":           `o.opcname ~ 'geography'`,
+	"gist":                `am.amname = 'gist'`,
+	"brin":                `am.amname = 'brin'`,
+	"btree_interval":      `am.amname = 'btree' AND a.atttypid = 'interval'::regtype`,
+	"btree_gist_float":    `am.amname = 'gist' AND o.opcname IN ('gist_float4_ops', 'gist_float8_ops')`,
+	"ltree_index":         `o.opcname ~ 'ltree'`,
+}
 
-var probes = map[string]string{
-	"gin":                 indexes + `am.amname = 'gin'` + order,
-	"gist_trgm":           indexes + `o.opcname = 'gist_trgm_ops'` + order,
-	"btree_bpchar":        indexes + `am.amname = 'btree' AND a.atttypid = 'bpchar'::regtype AND a.atttypmod = -1` + order,
-	"btree_gist_inet":     indexes + `am.amname = 'gist' AND o.opcname IN ('gist_inet_ops', 'gist_cidr_ops')` + order,
-	"text_index":          indexes + textIndex + order,
-	"fuzzystrmatch_index": indexes + `pg_get_indexdef(i.indexrelid) ~* '(metaphone|soundex|difference)\('` + order,
-	"hnsw":                indexes + `am.amname = 'hnsw'` + order,
-	"geography":           indexes + `o.opcname ~ 'geography'` + order,
-	"gist":                indexes + `am.amname = 'gist'` + order,
-	"brin":                indexes + `am.amname = 'brin'` + order,
-	"btree_interval":      indexes + `am.amname = 'btree' AND a.atttypid = 'interval'::regtype` + order,
-	"btree_gist_float":    indexes + `am.amname = 'gist' AND o.opcname IN ('gist_float4_ops', 'gist_float8_ops')` + order,
-	"ltree_index":         indexes + `o.opcname ~ 'ltree'` + order,
-	"reg_columns":         typeColumns(`'regcollation', 'regconfig', 'regdictionary', 'regnamespace', 'regoper', 'regoperator', 'regproc', 'regprocedure'`),
-	"aclitem_columns":     typeColumns(`'aclitem'`),
+// An object probe is a query that returns one name per row.
+var objectProbes = map[string]string{
+	"reg_columns":     typeColumns(`'regcollation', 'regconfig', 'regdictionary', 'regnamespace', 'regoper', 'regoperator', 'regproc', 'regprocedure'`),
+	"aclitem_columns": typeColumns(`'aclitem'`),
 	// A child column that allows NULL where its parent does not. pg_upgrade to 18 or later stops on it.
 	"not_null_inheritance": `SELECT format('%I.%I.%I', n.nspname, c.relname, ac.attname)
 		FROM pg_inherits i JOIN pg_attribute ac ON ac.attrelid = i.inhrelid
 		JOIN pg_attribute ap ON ap.attrelid = i.inhparent AND ap.attname = ac.attname
 		JOIN pg_class c ON c.oid = ac.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
-		WHERE ap.attnum > 0 AND ap.attnotnull AND NOT ac.attnotnull AND NOT ac.attisdropped ORDER BY 1`,
+		WHERE ap.attnum > 0 AND ap.attnotnull AND NOT ac.attnotnull AND NOT ac.attisdropped`,
+}
+
+// indexQuery runs every index probe in one pass over the catalog.
+func indexQuery() string {
+	var conds []string
+	for name, cond := range indexProbes {
+		conds = append(conds, "('"+name+"', "+cond+")")
+	}
+	return `
+SELECT DISTINCT p.name, format('%I.%I', n.nspname, c.relname)
+FROM pg_index i
+JOIN pg_class c ON c.oid = i.indexrelid
+JOIN pg_namespace n ON n.oid = c.relnamespace
+JOIN pg_am am ON am.oid = c.relam
+CROSS JOIN LATERAL (SELECT CASE WHEN i.indexprs IS NOT NULL THEN pg_get_indexdef(i.indexrelid) ELSE '' END OFFSET 0) def(txt)
+CROSS JOIN LATERAL unnest(i.indclass::oid[]) WITH ORDINALITY k(opc, pos)
+JOIN pg_opclass o ON o.oid = k.opc
+JOIN pg_attribute a ON a.attrelid = i.indexrelid AND a.attnum = k.pos
+CROSS JOIN LATERAL (VALUES ` + strings.Join(conds, ", ") + `) p(name, hit)
+WHERE n.nspname NOT IN ('pg_catalog', 'pg_toast', 'information_schema') AND p.hit
+ORDER BY 1, 2`
+}
+
+// union joins object probes into one query, to save a network round trip for each.
+func union(queries map[string]string) string {
+	var parts []string
+	for name, q := range queries {
+		parts = append(parts, "SELECT '"+name+"', x.n FROM ("+q+") x(n)")
+	}
+	return strings.Join(parts, "\nUNION ALL\n") + "\nORDER BY 1, 2"
+}
+
+// runProbes reads (probe, object) rows into out.
+func runProbes(ctx context.Context, db *sql.DB, q string, out map[string][]string) error {
+	rows, err := db.QueryContext(ctx, q)
+	if err != nil {
+		return fmt.Errorf("probes: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name, object string
+		if err := rows.Scan(&name, &object); err != nil {
+			return err
+		}
+		out[name] = append(out[name], object)
+	}
+	return rows.Err()
 }
 
 // settings lists what the config files, the command line or ALTER DATABASE/ROLE changed.
@@ -114,14 +153,14 @@ FROM pg_db_role_setting, unnest(setconfig) c
 ORDER BY 1`
 
 var clusterProbes = map[string]string{
-	"prepared_xacts":   `SELECT gid || ' in ' || database FROM pg_prepared_xacts ORDER BY 1`,
-	"closed_databases": `SELECT datname::text FROM pg_database WHERE NOT datallowconn AND datname <> 'template0' ORDER BY 1`,
-	"logical_slots":    `SELECT slot_name::text FROM pg_replication_slots WHERE slot_type = 'logical' AND NOT temporary ORDER BY 1`,
+	"prepared_xacts":   `SELECT gid || ' in ' || database FROM pg_prepared_xacts`,
+	"closed_databases": `SELECT datname::text FROM pg_database WHERE NOT datallowconn AND datname <> 'template0'`,
+	"logical_slots":    `SELECT slot_name::text FROM pg_replication_slots WHERE slot_type = 'logical' AND NOT temporary`,
 	"standbys": `SELECT coalesce(nullif(r.application_name, ''), 'unnamed') FROM pg_stat_replication r
 		WHERE NOT EXISTS (SELECT FROM pg_replication_slots s WHERE s.active_pid = r.pid AND s.slot_type = 'logical')
-		AND r.application_name <> 'pg_basebackup' ORDER BY 1`,
+		AND r.application_name <> 'pg_basebackup'`,
 	"newline_names": `SELECT quote_literal(n) FROM (SELECT datname::text FROM pg_database UNION SELECT rolname::text FROM pg_roles
-		UNION SELECT spcname::text FROM pg_tablespace) x(n) WHERE n ~ '[\r\n]' ORDER BY 1`,
+		UNION SELECT spcname::text FROM pg_tablespace) x(n) WHERE n ~ '[\r\n]'`,
 }
 
 // typeColumns finds stored columns of a type, also through domains, arrays, ranges and
@@ -143,9 +182,11 @@ WITH RECURSIVE oids AS (
 SELECT format('%I.%I.%I', n.nspname, c.relname, a.attname)
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_attribute a ON a.attrelid = c.oid
 WHERE NOT a.attisdropped AND a.atttypid IN (SELECT oid FROM oids) AND c.relkind IN ('r', 'm', 'i')
-AND n.nspname !~ '^pg_(toast_)?temp_' AND n.nspname NOT IN ('pg_catalog', 'information_schema')
-ORDER BY 1`
+AND n.nspname !~ '^pg_(toast_)?temp_' AND n.nspname NOT IN ('pg_catalog', 'information_schema')`
 }
+
+// parallel is how many databases are read at once.
+const parallel = 4
 
 // Cluster inspects every connectable database reachable with the given DSN.
 func Cluster(ctx context.Context, dsn string) (*Snapshot, error) {
@@ -178,26 +219,36 @@ func Cluster(ctx context.Context, dsn string) (*Snapshot, error) {
 		return nil, fmt.Errorf("settings: %w", err)
 	}
 	s.Probes = map[string][]string{}
-	for p, q := range clusterProbes {
-		hits, err := strs(ctx, db, q)
-		if err != nil {
-			return nil, fmt.Errorf("probe %s: %w", p, err)
-		}
-		if len(hits) > 0 {
-			s.Probes[p] = hits
-		}
+	if err := runProbes(ctx, db, union(clusterProbes), s.Probes); err != nil {
+		return nil, err
 	}
 	names, err := strs(ctx, db, `SELECT datname FROM pg_database WHERE datallowconn AND datname <> 'template1' ORDER BY 1`)
 	if err != nil {
 		return nil, err
 	}
-	for _, n := range names {
-		d, err := database(ctx, dsn, n)
-		if err != nil {
-			s.Skipped = append(s.Skipped, fmt.Sprintf("%s: %v", n, err))
+	// A few databases at a time: quick over a slow network, and still only a handful of connections.
+	found, errs := make([]*Database, len(names)), make([]error, len(names))
+	slot := make(chan struct{}, parallel)
+	var wg sync.WaitGroup
+	for i, n := range names {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			slot <- struct{}{}
+			defer func() { <-slot }()
+			found[i], errs[i] = database(ctx, dsn, n, num)
+		}()
+	}
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("stopped before every database was read: %w", err)
+	}
+	for i, n := range names {
+		if errs[i] != nil {
+			s.Skipped = append(s.Skipped, fmt.Sprintf("%s: %v", n, errs[i]))
 			continue
 		}
-		s.Databases = append(s.Databases, *d)
+		s.Databases = append(s.Databases, *found[i])
 	}
 	if len(s.Databases) == 0 {
 		return nil, fmt.Errorf("no database could be read: %s", strings.Join(s.Skipped, "; "))
@@ -205,7 +256,7 @@ func Cluster(ctx context.Context, dsn string) (*Snapshot, error) {
 	return s, nil
 }
 
-func database(ctx context.Context, dsn, name string) (*Database, error) {
+func database(ctx context.Context, dsn, name string, num int) (*Database, error) {
 	db, err := open(dsn, name)
 	if err != nil {
 		return nil, err
@@ -238,7 +289,7 @@ func database(ctx context.Context, dsn, name string) (*Database, error) {
 			return nil, err
 		}
 	}
-	if d.Collations, err = collations(ctx, db); err != nil {
+	if d.Collations, err = collations(ctx, db, num); err != nil {
 		return nil, fmt.Errorf("collations: %w", err)
 	}
 	// datlocprovider exists from PostgreSQL 15; to_jsonb keeps the query valid before that.
@@ -246,14 +297,11 @@ func database(ctx context.Context, dsn, name string) (*Database, error) {
 		FROM pg_database d WHERE datname = current_database()`).Scan(&d.NonLibc); err != nil {
 		return nil, err
 	}
-	for p, where := range probes {
-		hits, err := strs(ctx, db, where)
-		if err != nil {
-			return nil, fmt.Errorf("probe %s: %w", p, err)
-		}
-		if len(hits) > 0 {
-			d.Probes[p] = hits
-		}
+	if err := runProbes(ctx, db, indexQuery(), d.Probes); err != nil {
+		return nil, err
+	}
+	if err := runProbes(ctx, db, union(objectProbes), d.Probes); err != nil {
+		return nil, err
 	}
 	return d, nil
 }
@@ -295,11 +343,7 @@ AND NOT (co.provider = 'c' AND co.locale ~ '^(C|POSIX)(\.|$)')
 AND (co.is_default OR EXISTS (SELECT FROM idx WHERE idx.coll = co.oid))
 ORDER BY co.is_default DESC, co.name`
 
-func collations(ctx context.Context, db *sql.DB) ([]Collation, error) {
-	var num int
-	if err := db.QueryRowContext(ctx, `SELECT current_setting('server_version_num')::int`).Scan(&num); err != nil {
-		return nil, err
-	}
+func collations(ctx context.Context, db *sql.DB, num int) ([]Collation, error) {
 	actual := "NULL::text"
 	if num >= 150000 {
 		actual = "pg_database_collation_actual_version(d.oid)"
