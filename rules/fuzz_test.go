@@ -36,3 +36,12 @@ func FuzzParse(f *testing.F) {
 		}
 	})
 }
+
+func TestOddScoresAreRefused(t *testing.T) {
+	for score, ok := range map[string]bool{"0.04": false, "8.85": false, "-1": false, "10.1": false, ".nan": false, "8.8": true, "10": true, "0.1": true} {
+		_, err := Parse([]byte("product: x\nextension: x\nas_of: 2026-01-01\ncves_source: s\nlines: [{line: \"1\", latest: \"1\", pg: [14, 18]}]\ncves:\n  - {id: a, fixed: [\"1\"], title: q, cvss: " + score + "}\n"))
+		if (err == nil) != ok {
+			t.Errorf("cvss %s: %v", score, err)
+		}
+	}
+}

@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("product: 77\nextension: 90\nas_of: \"0016-12-20\"\n\nlines:\n - {line:cY, latest:\"8.8.0\", pg: [11, 18]}#C\nreleased:\n  \"4.0\": \"8010-02-09\"\n  \"4.0.0\": \"2221-04-19\"\n")

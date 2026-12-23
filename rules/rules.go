@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strings"
@@ -275,6 +276,10 @@ func Parse(body []byte) (*Doc, error) {
 		if a.ID == "" || a.Title == "" || len(a.Fixed) == 0 {
 			return nil, fmt.Errorf("%s: advisory %q needs id, title and fixed", d.Product, a.ID)
 		}
+		// Scores have one decimal. Anything else would be rounded, perhaps down to no score at all.
+		if t := math.Round(a.CVSS*10) / 10; t != a.CVSS || t < 0 || t > 10 {
+			return nil, fmt.Errorf("%s: %s has CVSS %v", d.Product, a.ID, a.CVSS)
+		}
 		if seen[a.ID] {
 			return nil, fmt.Errorf("%s: duplicate advisory %s", d.Product, a.ID)
 		}
@@ -323,9 +328,6 @@ func (d *Doc) Lint() []error {
 	}
 	for _, a := range append(append([]Advisory{}, d.CVEs...), d.Bugs...) {
 		probe(a.ID, a.Probe)
-		if a.CVSS < 0 || a.CVSS > 10 {
-			out = append(out, fmt.Errorf("%s has CVSS %v", a.ID, a.CVSS))
-		}
 	}
 	for _, c := range d.MajorChanges {
 		probe(c.ID, c.Probe)
