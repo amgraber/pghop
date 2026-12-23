@@ -28,13 +28,15 @@ type Doc struct {
 
 // Line is a release line, newest first in the file.
 type Line struct {
-	Line     string   `yaml:"line"`
-	Latest   string   `yaml:"latest"`
-	EOL      string   `yaml:"eol"`
-	PG       []int    `yaml:"pg"` // lowest and highest supported PostgreSQL major
-	Breaking bool     `yaml:"breaking"`
-	Drops    []string `yaml:"drops"`
-	Notes    string   `yaml:"notes"`
+	Line     string `yaml:"line"`
+	Latest   string `yaml:"latest"`
+	EOL      string `yaml:"eol"`
+	PG       []int  `yaml:"pg"` // lowest and highest supported PostgreSQL major
+	Breaking bool   `yaml:"breaking"`
+	// Libs holds the lowest version of each system library the line needs.
+	Libs  map[string]string `yaml:"libs"`
+	Drops []string          `yaml:"drops"`
+	Notes string            `yaml:"notes"`
 }
 
 // Supports reports whether the line runs on a PostgreSQL major.
@@ -77,6 +79,9 @@ var Probes = map[string]bool{
 	"text_index": true, "text_index_non_libc": true, "fuzzystrmatch_index": true,
 	"checksums_off": true, "hnsw": true, "geography": true,
 }
+
+// Libs are the system libraries whose version pghop can read from the server.
+var Libs = map[string]bool{"geos": true}
 
 // Set is every loaded rules file.
 type Set struct {
@@ -128,6 +133,11 @@ func Parse(body []byte) (*Doc, error) {
 		for _, l := range d.Lines {
 			if len(l.PG) != 2 || l.PG[0] > l.PG[1] {
 				return nil, fmt.Errorf("%s %s: pg must be [lowest, highest]", d.Product, l.Line)
+			}
+			for lib := range l.Libs {
+				if !Libs[lib] {
+					return nil, fmt.Errorf("%s %s: unknown library %q", d.Product, l.Line, lib)
+				}
 			}
 		}
 	}

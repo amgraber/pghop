@@ -5,6 +5,7 @@ pghop checks a PostgreSQL cluster and works out how to upgrade it, extensions in
 - newer PostgreSQL and extension releases
 - CVEs that affect the versions you run
 - known bugs that need action, with the exact indexes to rebuild
+- extension dependencies: update order, what else needs an extension, and whether GEOS is new enough for PostGIS
 - an ordered upgrade plan, with anything that would block `pg_upgrade` listed first
 
 **Status: early.** It has rules for PostgreSQL 15 to 19, pgvector and PostGIS. Rehearse every plan on a copy.
@@ -61,6 +62,8 @@ To add a database, implement `Store` in [`store.go`](internal/rules/store.go) an
 - **Loaded library versions.** pghop reads an extension's SQL version, which can differ from the loaded library.
 - **Past reindexes.** If you already updated past a bug that needed a REINDEX, pghop cannot tell whether you did it.
 - **CVE coverage.** Only CVEs with 2025 or 2026 IDs, and none for end-of-life majors. PostGIS coverage is partial.
+- **System libraries.** Only GEOS is checked, because PostGIS reports it. PROJ, the C library, the kernel and the rest of the operating system are not.
+- **Your own objects.** Views, functions and columns that depend on an extension are not checked against its new version.
 - **Other extensions.** Anything without rules is reported as unknown, never as fine.
 
 ## Develop

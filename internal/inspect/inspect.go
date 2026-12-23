@@ -8,7 +8,7 @@ import (
 	"net/url"
 	"strings"
 
-	_ "github.com/lib/pq" // PostgreSQL driver
+	"github.com/lib/pq"
 )
 
 // Snapshot is everything the analysis uses. It holds no table data, only
@@ -35,6 +35,12 @@ type Extension struct {
 	Name      string `json:"name"`
 	Version   string `json:"version"`
 	Available string `json:"available,omitempty"` // default version of the files on the server
+	// Requires lists the installed extensions this one depends on.
+	Requires []string `json:"requires,omitempty"`
+	// AvailableRequires lists what the Available version needs, installed or not.
+	AvailableRequires []string `json:"available_requires,omitempty"`
+	// Libs holds system library versions the extension reports, such as geos.
+	Libs map[string]string `json:"libs,omitempty"`
 }
 
 const indexes = `
@@ -115,7 +121,12 @@ func database(ctx context.Context, dsn, name string) (*Database, error) {
 	}
 	defer db.Close()
 	d := &Database{Name: name, Probes: map[string][]string{}}
-	rows, err := db.QueryContext(ctx, `SELECT e.extname, e.extversion, coalesce(a.default_version, '')
+	rows, err := db.QueryContext(ctx, `SELECT e.extname, e.extversion, coalesce(a.default_version, ''),
+		ARRAY(SELECT r.extname::text FROM pg_depend p JOIN pg_extension r ON r.oid = p.refobjid
+			WHERE p.classid = 'pg_extension'::regclass AND p.objid = e.oid
+			AND p.refclassid = 'pg_extension'::regclass ORDER BY 1),
+		coalesce((SELECT v.requires::text[] FROM pg_available_extension_versions v
+			WHERE v.name = e.extname AND v.version = a.default_version), '{}')
 		FROM pg_extension e LEFT JOIN pg_available_extensions a ON a.name = e.extname ORDER BY 1`)
 	if err != nil {
 		return nil, err
@@ -123,13 +134,18 @@ func database(ctx context.Context, dsn, name string) (*Database, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var e Extension
-		if err := rows.Scan(&e.Name, &e.Version, &e.Available); err != nil {
+		if err := rows.Scan(&e.Name, &e.Version, &e.Available, pq.Array(&e.Requires), pq.Array(&e.AvailableRequires)); err != nil {
 			return nil, err
 		}
 		d.Extensions = append(d.Extensions, e)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	for i := range d.Extensions {
+		if err := libVersions(ctx, db, &d.Extensions[i]); err != nil {
+			return nil, err
+		}
 	}
 	// datlocprovider exists from PostgreSQL 15; to_jsonb keeps the query valid before that.
 	if err := db.QueryRowContext(ctx, `SELECT coalesce(to_jsonb(d)->>'datlocprovider', 'c') <> 'c'
@@ -146,6 +162,36 @@ func database(ctx context.Context, dsn, name string) (*Database, error) {
 		}
 	}
 	return d, nil
+}
+
+// libFuncs maps an extension to the function that reports each library's version.
+var libFuncs = map[string]map[string]string{"postgis": {"geos": "postgis_geos_version"}}
+
+func libVersions(ctx context.Context, db *sql.DB, e *Extension) error {
+	for lib, fn := range libFuncs[e.Name] {
+		// Only call the function if it belongs to the extension, never a lookalike.
+		var call string
+		err := db.QueryRowContext(ctx, `SELECT format('SELECT %I.%I()', n.nspname, p.proname)
+			FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+			JOIN pg_depend d ON d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e'
+			JOIN pg_extension x ON d.refclassid = 'pg_extension'::regclass AND d.refobjid = x.oid
+			WHERE x.extname = $1 AND p.proname = $2 AND p.pronargs = 0`, e.Name, fn).Scan(&call)
+		if err == sql.ErrNoRows {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		var v sql.NullString
+		if err := db.QueryRowContext(ctx, call).Scan(&v); err != nil || !v.Valid {
+			continue // a broken library must not stop the scan; the version stays unknown
+		}
+		if e.Libs == nil {
+			e.Libs = map[string]string{}
+		}
+		e.Libs[lib] = v.String
+	}
+	return nil
 }
 
 func strs(ctx context.Context, db *sql.DB, q string) ([]string, error) {

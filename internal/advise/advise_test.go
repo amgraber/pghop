@@ -178,3 +178,74 @@ func TestStaleRulesWarn(t *testing.T) {
 	}
 	want(t, strings.Join(r.Notes, "\n"), "more than 30 days old", true)
 }
+
+func withExt(s *inspect.Snapshot, name string, edit func(*inspect.Extension)) *inspect.Snapshot {
+	for i := range s.Databases[0].Extensions {
+		if e := &s.Databases[0].Extensions[i]; e.Name == name {
+			edit(e)
+		}
+	}
+	return s
+}
+
+func details(ss []Step) string {
+	var o []string
+	for _, s := range ss {
+		o = append(o, s.Title+" | "+s.Detail)
+	}
+	return strings.Join(o, "\n")
+}
+
+func geos(v string) func(*inspect.Extension) {
+	return func(e *inspect.Extension) { e.Libs = map[string]string{"geos": v} }
+}
+
+func TestDependencyOrder(t *testing.T) {
+	got := dependencyOrder([]installed{{name: "a", requires: []string{"z"}}, {name: "m", requires: []string{"a"}}, {name: "z"}})
+	if got[0].name != "z" || got[1].name != "a" || got[2].name != "m" {
+		t.Errorf("got %v", got)
+	}
+	// A cycle must not hang or lose anything.
+	if n := len(dependencyOrder([]installed{{name: "a", requires: []string{"b"}}, {name: "b", requires: []string{"a"}}})); n != 2 {
+		t.Errorf("cycle: got %d extensions", n)
+	}
+}
+
+func TestDependentsAreNamedButFamilyIsNot(t *testing.T) {
+	s := snap("16.16", nil, "postgis@3.4.2", "postgis_raster@3.4.2", "pgrouting@3.6.0")
+	withExt(s, "postgis_raster", func(e *inspect.Extension) { e.Requires = []string{"postgis"} })
+	withExt(s, "pgrouting", func(e *inspect.Extension) { e.Requires = []string{"postgis"} })
+	got := details(analyze(t, s, 18).Plan.Steps)
+	want(t, got, "check they support 3.7.1: pgrouting.", true)
+}
+
+func TestOldGEOSPicksAReleaseThatRunsOnIt(t *testing.T) {
+	s := withExt(snap("16.16", nil, "postgis@3.4.2"), "postgis", geos("3.9.1-CAPI-1.14.2"))
+	got := details(analyze(t, s, 18).Plan.Steps)
+	want(t, got, "Update postgis 3.4.2 to 3.6.5", true)
+	want(t, got, "Upgrade GEOS", false)
+	want(t, got, "Needs GEOS 3.10 or newer; this server has 3.9.1.", true)
+}
+
+func TestOldGEOSBecomesAStepWhenUnavoidable(t *testing.T) {
+	// Only PostGIS 3.7 runs on 19, and it needs GEOS 3.10.
+	s := withExt(snap("16.16", nil, "postgis@3.4.2"), "postgis", geos("3.9.1-CAPI-1.14.2"))
+	got := titles(analyze(t, s, 19).Plan.Steps)
+	want(t, got, "before: Upgrade GEOS from 3.9.1 to 3.10 or newer\nbefore: Update postgis 3.4.2 to 3.7.1", true)
+}
+
+func TestGEOS310IsNewerThan39(t *testing.T) {
+	s := withExt(snap("16.16", nil, "postgis@3.4.2"), "postgis", geos("3.12.1-CAPI-1.18.1"))
+	want(t, details(analyze(t, s, 18).Plan.Steps), "to 3.7.1", true)
+}
+
+func TestUnknownGEOSIsSaid(t *testing.T) {
+	want(t, details(analyze(t, snap("16.16", nil, "postgis@3.4.2"), 18).Plan.Steps), "Needs GEOS 3.10 or newer, which pghop could not read", true)
+}
+
+func TestMissingRequirement(t *testing.T) {
+	s := withExt(snap("16.16", nil, "foo@1.0"), "foo", func(e *inspect.Extension) {
+		e.Available, e.AvailableRequires = "2.0", []string{"bar"}
+	})
+	want(t, ids(analyze(t, s, 16)), "dependency", true)
+}

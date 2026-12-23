@@ -15,7 +15,7 @@ import (
 
 // Finding is one thing the user should know about the running cluster.
 type Finding struct {
-	Kind      string   `json:"kind"` // cve, bug, update, eol or unknown
+	Kind      string   `json:"kind"` // cve, bug, update, eol, dependency or unknown
 	ID        string   `json:"id,omitempty"`
 	Product   string   `json:"product"`
 	Severity  string   `json:"severity"`
@@ -60,6 +60,8 @@ type Report struct {
 type installed struct {
 	name, version string
 	dbs           []string
+	requires      []string
+	libs          map[string]string
 }
 
 // Analyze builds the report. target is a PostgreSQL major, or 0 to choose one.
@@ -72,6 +74,7 @@ func Analyze(s *inspect.Snapshot, r *rules.Set, target int, now time.Time) (*Rep
 	exts := collect(s)
 	rep := &Report{Server: s.FullVersion, Version: s.Version}
 	rep.Findings = append(serverFindings(s, r, line, exts, now), extensionFindings(s, r, exts)...)
+	rep.Findings = append(rep.Findings, missingRequirements(s)...)
 	sort.SliceStable(rep.Findings, func(i, j int) bool {
 		a, b := rep.Findings[i], rep.Findings[j]
 		if Rank(a.Severity) != Rank(b.Severity) {
@@ -174,12 +177,91 @@ func collect(s *inspect.Snapshot) []installed {
 			if !ok {
 				i = len(out)
 				idx[k] = i
-				out = append(out, installed{name: e.Name, version: e.Version})
+				out = append(out, installed{name: e.Name, version: e.Version, requires: e.Requires, libs: e.Libs})
 			}
 			out[i].dbs = append(out[i].dbs, d.Name)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].name+out[i].version < out[j].name+out[j].version })
+	return dependencyOrder(out)
+}
+
+// dependencyOrder puts every extension after the ones it requires.
+func dependencyOrder(exts []installed) []installed {
+	out := make([]installed, 0, len(exts))
+	seen := map[string]bool{}
+	var visit func(name string)
+	visit = func(name string) {
+		if seen[name] {
+			return
+		}
+		seen[name] = true
+		for _, e := range exts {
+			if e.name == name {
+				for _, r := range e.requires {
+					visit(r)
+				}
+			}
+		}
+		for _, e := range exts {
+			if e.name == name {
+				out = append(out, e)
+			}
+		}
+	}
+	for _, e := range exts {
+		visit(e.name)
+	}
+	return out
+}
+
+// dependents lists installed extensions that need name, directly or not. Members of
+// skip are updated together with name, so they are left out.
+func dependents(exts []installed, name string, skip []string) []string {
+	found := map[string]bool{name: true}
+	for grew := true; grew; {
+		grew = false
+		for _, e := range exts {
+			for _, r := range e.requires {
+				if found[r] && !found[e.name] {
+					found[e.name], grew = true, true
+				}
+			}
+		}
+	}
+	delete(found, name)
+	for _, s := range skip {
+		delete(found, s)
+	}
+	var out []string
+	for n := range found {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// tooOld lists libraries known to be older than the line needs. Unknown versions are
+// not included; unknownLibs reports those.
+func tooOld(l rules.Line, e installed) []string {
+	var out []string
+	for lib, need := range l.Libs {
+		if have := e.libs[lib]; have != "" && version.Less(have, need) {
+			out = append(out, lib)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func unknownLibs(l rules.Line, e installed) []string {
+	var out []string
+	for lib, need := range l.Libs {
+		if len(version.Parse(e.libs[lib])) == 0 {
+			out = append(out, strings.ToUpper(lib)+" "+need+" or newer")
+		}
+	}
+	sort.Strings(out)
 	return out
 }
 
@@ -257,6 +339,31 @@ func serverFindings(s *inspect.Snapshot, r *rules.Set, line rules.Line, exts []i
 			Action: "Treat it as vulnerable.", Source: pg.CVEsSource})
 	}
 	return append(out, bugFindings(s, pg, "PostgreSQL", s.Version, 1)...)
+}
+
+// missingRequirements reports extensions whose update files on the server need an
+// extension that is not installed. ALTER EXTENSION UPDATE would fail on them.
+func missingRequirements(s *inspect.Snapshot) []Finding {
+	var out []Finding
+	for _, d := range s.Databases {
+		have := map[string]bool{}
+		for _, e := range d.Extensions {
+			have[e.Name] = true
+		}
+		for _, e := range d.Extensions {
+			if !version.Less(e.Version, e.Available) {
+				continue
+			}
+			for _, r := range e.AvailableRequires {
+				if !have[r] {
+					out = append(out, Finding{Kind: "dependency", Product: e.Name, Severity: "medium", Installed: e.Version,
+						Title:  fmt.Sprintf("Version %s needs the %s extension, which is not installed in %s", e.Available, r, d.Name),
+						Action: fmt.Sprintf("Run CREATE EXTENSION %s in %s before updating %s.", r, d.Name, e.Name)})
+				}
+			}
+		}
+	}
+	return out
 }
 
 func bugFindings(s *inspect.Snapshot, d *rules.Doc, product, v string, parts int) []Finding {
@@ -357,6 +464,9 @@ func pick(d *rules.Doc, e installed, exts []installed, from, to int) (l rules.Li
 	score := func(l rules.Line) int {
 		n := 0
 		if l.Supports(from) {
+			n += 16
+		}
+		if len(tooOld(l, e)) == 0 {
 			n += 8
 		}
 		if l.Line == version.Line(e.version, 2) {
@@ -422,12 +532,22 @@ func plan(s *inspect.Snapshot, r *rules.Set, exts []installed, from, to rules.Li
 			continue
 		}
 		if version.Less(e.version, l.Latest) {
+			for _, lib := range tooOld(l, e) {
+				p.Steps = append(p.Steps, Step{Phase: phase(shared, src == dst), Title: fmt.Sprintf("Upgrade %s from %s to %s or newer", strings.ToUpper(lib), number(e.libs[lib]), l.Libs[lib]),
+					Detail: fmt.Sprintf("%s %s needs it. This is a system library, so it usually means newer OS packages or a newer OS.", e.name, l.Latest), Source: d.LinesSource})
+			}
 			st := Step{Phase: "before", Title: fmt.Sprintf("Update %s %s to %s", e.name, e.version, l.Latest), Detail: l.Notes,
 				Commands: update(d, l, e.dbs), Source: d.LinesSource}
+			if u := unknownLibs(l, e); len(u) > 0 {
+				st.Detail = strings.TrimSpace(st.Detail + " Needs " + strings.Join(u, ", ") + ", which pghop could not read from this server.")
+			}
+			if deps := dependents(exts, e.name, d.Family); len(deps) > 0 {
+				st.Detail = strings.TrimSpace(st.Detail + fmt.Sprintf(" These extensions need %s, so check they support %s: %s.", e.name, l.Latest, strings.Join(deps, ", ")))
+			}
 			if !shared {
 				st.Phase = "after"
 				st.Title += fmt.Sprintf(" on PostgreSQL %d", dst)
-				st.Detail = strings.TrimSpace(fmt.Sprintf("No release covers both PostgreSQL %d and %d, so the version changes during the major upgrade. Rehearse this on a copy. %s", src, dst, l.Notes))
+				st.Detail = strings.TrimSpace(fmt.Sprintf("No release covers both PostgreSQL %d and %d, so the version changes during the major upgrade. Rehearse this on a copy. %s", src, dst, st.Detail))
 				post = append(post, st)
 			} else {
 				if dst == src {
@@ -444,6 +564,9 @@ func plan(s *inspect.Snapshot, r *rules.Set, exts []installed, from, to rules.Li
 				continue
 			}
 			detail := n.Notes
+			for _, lib := range tooOld(n, e) {
+				detail += fmt.Sprintf(" Needs %s %s or newer; this server has %s.", strings.ToUpper(lib), n.Libs[lib], number(e.libs[lib]))
+			}
 			if x := drops(n, exts); x != "" {
 				detail += fmt.Sprintf(" You use %s, so sort that out first.", x)
 			}
@@ -471,7 +594,11 @@ func plan(s *inspect.Snapshot, r *rules.Set, exts []installed, from, to rules.Li
 				continue
 			}
 		}
-		st := Step{Phase: c.Level, Title: c.Title, Detail: c.Action, Objects: objs, Source: c.Source}
+		action := c.Action
+		if deps := dependents(exts, c.Extension, nil); c.Extension != "" && len(deps) > 0 {
+			action += " These need it and must go first: " + strings.Join(deps, ", ") + "."
+		}
+		st := Step{Phase: c.Level, Title: c.Title, Detail: action, Objects: objs, Source: c.Source}
 		switch c.Level {
 		case "blocker":
 			p.Blockers = append(p.Blockers, st)
@@ -504,6 +631,23 @@ func plan(s *inspect.Snapshot, r *rules.Set, exts []installed, from, to rules.Li
 		Detail: "Run the update script that pg_upgrade generates, if it reports one.", Source: docs})
 	p.Steps = append(append(p.Steps, post...), optional...)
 	return p
+}
+
+// phase is when an extension change happens.
+func phase(shared, sameMajor bool) string {
+	switch {
+	case sameMajor:
+		return "now"
+	case shared:
+		return "before"
+	}
+	return "upgrade"
+}
+
+// number trims a library version such as "3.9.1-CAPI-1.14.2" to "3.9.1".
+func number(v string) string {
+	n, _, _ := strings.Cut(v, "-")
+	return n
 }
 
 func update(d *rules.Doc, l rules.Line, dbs []string) []string {

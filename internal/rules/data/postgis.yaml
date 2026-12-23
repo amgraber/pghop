@@ -6,11 +6,11 @@ coverage: >-
   Four CVEs found by hand, so expect gaps. Fixed versions on the 3.4 to 3.6 branches were matched from
   PostGIS release notes, not from the CVE records.
 lines:
-  - {line: "3.7", latest: "3.7.1", pg: [14, 19], drops: [address_standardizer, address_standardizer_data_us],
-     notes: "3.7 needs GEOS 3.10+. address_standardizer moved to its own project."}
-  - {line: "3.6", latest: "3.6.5", pg: [12, 18]}
-  - {line: "3.5", latest: "3.5.8", pg: [12, 18]}
-  - {line: "3.4", latest: "3.4.7", pg: [12, 17]}
+  - {line: "3.7", latest: "3.7.1", pg: [14, 19], libs: {geos: "3.10"}, drops: [address_standardizer, address_standardizer_data_us],
+     notes: "address_standardizer moved to its own project."}
+  - {line: "3.6", latest: "3.6.5", pg: [12, 18], libs: {geos: "3.8"}}
+  - {line: "3.5", latest: "3.5.8", pg: [12, 18], libs: {geos: "3.8"}}
+  - {line: "3.4", latest: "3.4.7", pg: [12, 17], libs: {geos: "3.6"}}
 lines_source: https://github.com/postgis/postgis/blob/master/NEWS
 update_sql: SELECT postgis_extensions_upgrade();
 bugs:
