@@ -3,8 +3,11 @@ package rules
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -325,6 +328,23 @@ func (d *Doc) Lint() []error {
 		}
 	}
 	return out
+}
+
+// Hash identifies a set of rules files, so a report can say exactly what it was checked against.
+func Hash(files map[string][]byte) string {
+	names := make([]string, 0, len(files))
+	for n := range files {
+		if !strings.HasPrefix(n, "_") {
+			names = append(names, n)
+		}
+	}
+	sort.Strings(names)
+	h := sha256.New()
+	for _, n := range names {
+		fmt.Fprintf(h, "%s %d\n", n, len(files[n]))
+		h.Write(files[n])
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // Build parses raw files into a Set. Names that start with "_" are not rules and are skipped.

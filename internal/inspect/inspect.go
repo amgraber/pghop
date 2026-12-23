@@ -145,17 +145,19 @@ const polymorphic = `f.pronamespace = 'pg_catalog'::regnamespace AND f.proname I
 // catalogUse finds views and functions whose text names system relations, their columns or
 // system functions. %s is how to read a function body that is stored parsed.
 const catalogUse = `
-WITH src AS (
-	SELECT 'view' AS kind, format('%%I.%%I', n.nspname, c.relname) AS name, pg_get_viewdef(c.oid) AS txt
-	FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WITH v AS MATERIALIZED ( -- filtered first, because reading a definition is slow
+	SELECT c.oid, format('%%I.%%I', n.nspname, c.relname) AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 	WHERE c.relkind IN ('v', 'm') AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname !~ '^pg_(toast_)?temp_'
 	AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')
-	UNION ALL
-	SELECT CASE WHEN f.body IS NULL THEN 'function' ELSE 'atomic' END, p.oid::regprocedure::text, coalesce(f.body, p.prosrc)
-	FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace JOIN pg_language l ON l.oid = p.prolang
-	CROSS JOIN LATERAL (SELECT %s) f(body)
+), p AS MATERIALIZED (
+	SELECT p.oid, p.prosrc FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace JOIN pg_language l ON l.oid = p.prolang
 	WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND l.lanname NOT IN ('c', 'internal')
 	AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+), src AS (
+	SELECT 'view' AS kind, name, pg_get_viewdef(oid) AS txt FROM v
+	UNION ALL
+	SELECT CASE WHEN f.body IS NULL THEN 'function' ELSE 'atomic' END, p.oid::regprocedure::text, coalesce(f.body, p.prosrc)
+	FROM p CROSS JOIN LATERAL (SELECT %s) f(body)
 ), word AS (
 	SELECT DISTINCT kind, name, m[1] AS w FROM src, regexp_matches(txt, '[a-z_][a-z0-9_]*', 'g') m WHERE txt LIKE '%%pg\_%%'
 ), rel AS (
@@ -462,14 +464,16 @@ WITH db AS (
 	WHERE n.nspname NOT IN ('pg_catalog', 'pg_toast', 'information_schema')
 	AND (am.amname <> 'hash' OR NOT co.deterministic)
 	AND o.opcname !~ '(_pattern_ops|_trgm_ops)$'
+), used AS (
+	SELECT coll, array_agg(name ORDER BY name) AS names FROM idx GROUP BY coll
 )
 SELECT co.name, co.is_default, coalesce(co.recorded, ''),
 	coalesce(CASE WHEN co.is_default THEN (SELECT actual FROM db) ELSE pg_collation_actual_version(co.oid) END, ''),
-	ARRAY(SELECT idx.name FROM idx WHERE idx.coll = co.oid ORDER BY 1)
-FROM co
+	coalesce(used.names, '{}')
+FROM co LEFT JOIN used ON used.coll = co.oid
 WHERE co.provider IN ('c', 'i')
 AND NOT (co.provider = 'c' AND co.locale ~ '^(C|POSIX)(\.|$)')
-AND (co.is_default OR EXISTS (SELECT FROM idx WHERE idx.coll = co.oid))
+AND (co.is_default OR used.names IS NOT NULL)
 ORDER BY co.is_default DESC, co.name`
 
 // libFuncs maps an extension to the function that reports each library's version.

@@ -31,6 +31,9 @@ type Finding struct {
 	Objects   []string `json:"objects,omitempty"`
 	Source    string   `json:"source,omitempty"`
 	Released  string   `json:"released,omitempty"` // when FixedIn came out
+	Due       string   `json:"due,omitempty"`      // Released plus what the policy allows
+	Overdue   int      `json:"overdue_days,omitempty"`
+	Accepted  string   `json:"accepted,omitempty"` // why the policy accepts this risk for now
 
 	server bool // the bug only shows on certain PostgreSQL releases
 }
@@ -63,9 +66,17 @@ type Report struct {
 	Scanned   string    `json:"scanned,omitempty"` // when the server was read
 	RulesAsOf string    `json:"rules_as_of"`
 	Version   string    `json:"version"`
+	Inventory []Item    `json:"inventory"`
 	Findings  []Finding `json:"findings"`
 	Plan      Plan      `json:"plan"`
 	Notes     []string  `json:"notes,omitempty"`
+}
+
+// Item is one installed component.
+type Item struct {
+	Name      string   `json:"name"`
+	Version   string   `json:"version"`
+	Databases []string `json:"databases,omitempty"`
 }
 
 type installed struct {
@@ -84,6 +95,10 @@ func Analyze(s *inspect.Snapshot, r *rules.Set, target int, now time.Time) (*Rep
 	}
 	exts := collect(s)
 	rep := &Report{Format: 1, Server: s.FullVersion, Version: s.Version, Scanned: s.Taken, RulesAsOf: r.Postgres.AsOf}
+	rep.Inventory = []Item{{Name: "PostgreSQL", Version: s.Version}}
+	for _, e := range exts {
+		rep.Inventory = append(rep.Inventory, Item{Name: e.name, Version: e.version, Databases: e.dbs})
+	}
 	rep.Findings = append(serverFindings(s, r, line, exts, now), extensionFindings(s, r, exts)...)
 	rep.Findings = append(append(rep.Findings, missingRequirements(s)...), collationFindings(s)...)
 	for i := range rep.Findings {
@@ -92,7 +107,10 @@ func Analyze(s *inspect.Snapshot, r *rules.Set, target int, now time.Time) (*Rep
 		if f.Product != "PostgreSQL" {
 			d = r.ForExtension(f.Product)
 		}
-		if d != nil {
+		switch {
+		case f.Kind == "eol":
+			f.Released = line.EOL
+		case d != nil:
 			f.Released = d.Released[f.FixedIn]
 		}
 	}

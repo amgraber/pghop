@@ -4,16 +4,19 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"slices"
 	"syscall"
 	"time"
 
 	"github.com/amgraber/pghop/internal/advise"
+	"github.com/amgraber/pghop/internal/fleet"
 	"github.com/amgraber/pghop/internal/inspect"
 	"github.com/amgraber/pghop/internal/report"
 	"github.com/amgraber/pghop/rules"
@@ -38,19 +41,19 @@ const usage = `pghop checks a PostgreSQL cluster and suggests an upgrade path. I
   pghop snapshot   [--dsn URL]            save what check needs, to analyze elsewhere
   pghop check      --snapshot FILE        analyze a saved snapshot, no connection
   pghop rules copy --to URL [--from URL]  copy rules between stores
+  pghop check      --fleet FILE [--format text|json|markdown|prometheus]   check many clusters
   pghop version
 
 The DSN defaults to DATABASE_URL, then the usual PG* variables.
 --rules URL (or PGHOP_RULES) picks the rules: builtin: (default), feed: (latest published),
 https://.../rules.json, file:./rules or postgres://...
-Exit codes: 0 fine, 1 findings at or above --fail-on, 2 error.
+--policy FILE sets patch deadlines and accepted risks. --format markdown writes an audit report.
+Exit codes: 0 fine, 1 findings at or above --fail-on or past a deadline with --fail-overdue, 2 error.
 `
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
 	code, err := run(ctx, os.Args[1:])
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "pghop:", err)
@@ -73,6 +76,8 @@ func run(ctx context.Context, args []string) (int, error) {
 		if err := parse(fs, args[1:]); err != nil {
 			return 2, err
 		}
+		ctx, cancel := context.WithTimeout(ctx, fleet.Timeout)
+		defer cancel()
 		s, err := inspect.Cluster(ctx, *dsn)
 		if err != nil {
 			return 2, err
@@ -96,13 +101,17 @@ func check(ctx context.Context, args []string) (int, error) {
 	file := fs.String("snapshot", "", "analyze a saved snapshot")
 	store := fs.String("rules", os.Getenv("PGHOP_RULES"), "rules store URL")
 	target := fs.Int("target", 0, "PostgreSQL major to plan for")
-	format := fs.String("format", "text", "text or json")
+	format := fs.String("format", "text", "text, json, markdown or prometheus")
+	many := fs.String("fleet", "", "file that lists clusters")
+	policyFile := fs.String("policy", "", "file with deadlines and accepted risks")
+	parallel := fs.Int("parallel", 8, "clusters to check at once")
+	failOverdue := fs.Bool("fail-overdue", false, "exit 1 when a finding is past its deadline")
 	all := fs.Bool("all", false, "list every CVE")
 	failOn := fs.String("fail-on", "", "exit 1 at this severity or above: low, medium, high, critical")
 	if err := parse(fs, args); err != nil {
 		return 2, err
 	}
-	if *format != "text" && *format != "json" {
+	if !slices.Contains([]string{"text", "json", "markdown", "prometheus"}, *format) {
 		return 2, fmt.Errorf("unknown format %q", *format)
 	}
 	if *failOn != "" && advise.Rank(*failOn) == 0 {
@@ -116,44 +125,61 @@ func check(ctx context.Context, args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	var snap *inspect.Snapshot
-	if *file != "" {
-		b, err := os.ReadFile(*file)
-		if err != nil {
+	policy, err := fleet.LoadPolicy(*policyFile)
+	if err != nil {
+		return 2, err
+	}
+	targets := []fleet.Target{{DSN: *dsn, Snapshot: *file, Major: *target}}
+	if *many != "" {
+		if *file != "" || *target != 0 || *all {
+			return 2, fmt.Errorf("--fleet cannot be combined with --snapshot, --target or --all; set target per cluster in the file")
+		}
+		if targets, err = fleet.LoadTargets(*many); err != nil {
 			return 2, err
 		}
-		if err := json.Unmarshal(b, &snap); err != nil {
-			return 2, fmt.Errorf("snapshot: %w", err)
-		}
-		if snap == nil || snap.Version == "" {
-			return 2, fmt.Errorf("%s is not a pghop snapshot", *file)
-		}
-		if snap.Format > inspect.Format {
-			return 2, fmt.Errorf("%s was made by a newer pghop; update this one", *file)
-		}
-	} else if snap, err = inspect.Cluster(ctx, *dsn); err != nil {
-		return 2, err
 	}
-	rep, err := advise.Analyze(snap, set, *target, time.Now())
+	now := time.Now()
+	res := &fleet.Result{Format: 1, Tool: buildVersion(), Generated: now.UTC().Format(time.RFC3339), RulesHash: rules.Hash(files),
+		RulesAsOf: set.Postgres.AsOf, Policy: policy, Clusters: fleet.Run(ctx, targets, set, policy, *parallel, now)}
+	if *many == "" {
+		c := &res.Clusters[0]
+		if c.Report == nil {
+			return 2, errors.New(c.Error)
+		}
+		c.Name = "cluster"
+	}
+	switch {
+	case *format == "markdown":
+		err = report.Evidence(os.Stdout, res, now)
+	case *format == "prometheus":
+		err = report.Prometheus(os.Stdout, res)
+	case *format == "json" && *many != "":
+		err = printJSON(res)
+	case *format == "json":
+		err = printJSON(res.Clusters[0].Report)
+	case *many != "":
+		err = report.FleetText(os.Stdout, res)
+	default:
+		err = report.Text(os.Stdout, res.Clusters[0].Report, *all)
+	}
 	if err != nil {
 		return 2, err
 	}
-	if *format == "json" {
-		err = printJSON(rep)
-	} else {
-		err = report.Text(os.Stdout, rep, *all)
-	}
-	if err != nil {
-		return 2, err
-	}
-	if *failOn != "" {
-		for _, f := range rep.Findings {
-			if advise.Rank(f.Severity) >= advise.Rank(*failOn) {
-				return 1, nil
+	code := 0
+	for _, c := range res.Clusters {
+		if c.Report == nil {
+			return 2, fmt.Errorf("%s could not be checked", c.Name) // an unchecked cluster is never a pass
+		}
+		for _, f := range c.Report.Findings {
+			if f.Accepted != "" {
+				continue
+			}
+			if (*failOn != "" && advise.Rank(f.Severity) >= advise.Rank(*failOn)) || (*failOverdue && f.Overdue > 0) {
+				code = 1
 			}
 		}
 	}
-	return 0, nil
+	return code, nil
 }
 
 func load(ctx context.Context, url string) (map[string][]byte, error) {
