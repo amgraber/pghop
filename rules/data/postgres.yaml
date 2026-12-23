@@ -13,6 +13,94 @@ lines:
   - {line: "12", latest: "12.22", eol: "2024-11-21"}
 lines_source: "https://www.postgresql.org/support/versioning/"
 
+# When each version came out, to tell how long a fix has been available.
+released:
+  "19.0": "2026-11-19"
+  "18.7": "2026-11-12"
+  "18.6": "2026-08-13"
+  "18.4": "2026-05-14"
+  "18.3": "2026-02-26"
+  "18.2": "2026-02-12"
+  "18.1": "2025-11-13"
+  "18.0": "2025-09-25"
+  "17.12": "2026-11-12"
+  "17.11": "2026-08-13"
+  "17.10": "2026-05-14"
+  "17.9": "2026-02-26"
+  "17.8": "2026-02-12"
+  "17.7": "2025-11-13"
+  "17.6": "2025-08-14"
+  "17.5": "2025-05-08"
+  "17.4": "2025-02-20"
+  "17.3": "2025-02-13"
+  "17.2": "2024-11-21"
+  "17.1": "2024-11-14"
+  "17.0": "2024-09-26"
+  "16.16": "2026-11-12"
+  "16.15": "2026-08-13"
+  "16.14": "2026-05-14"
+  "16.13": "2026-02-26"
+  "16.12": "2026-02-12"
+  "16.11": "2025-11-13"
+  "16.10": "2025-08-14"
+  "16.9": "2025-05-08"
+  "16.8": "2025-02-20"
+  "16.7": "2025-02-13"
+  "16.6": "2024-11-21"
+  "16.5": "2024-11-14"
+  "16.4": "2024-08-08"
+  "16.3": "2024-05-09"
+  "16.2": "2024-02-08"
+  "16.1": "2023-11-09"
+  "16.0": "2023-09-14"
+  "15.20": "2026-11-12"
+  "15.19": "2026-08-13"
+  "15.18": "2026-05-14"
+  "15.17": "2026-02-26"
+  "15.16": "2026-02-12"
+  "15.15": "2025-11-13"
+  "15.14": "2025-08-14"
+  "15.13": "2025-05-08"
+  "15.12": "2025-02-20"
+  "15.11": "2025-02-13"
+  "15.10": "2024-11-21"
+  "15.9": "2024-11-14"
+  "15.8": "2024-08-08"
+  "15.7": "2024-05-09"
+  "15.6": "2024-02-08"
+  "15.5": "2023-11-09"
+  "15.4": "2023-08-10"
+  "15.3": "2023-05-11"
+  "15.2": "2023-02-09"
+  "15.1": "2022-11-10"
+  "15.0": "2022-10-13"
+  "14.25": "2026-11-12"
+  "14.24": "2026-08-13"
+  "14.23": "2026-05-14"
+  "14.22": "2026-02-26"
+  "14.21": "2026-02-12"
+  "14.20": "2025-11-13"
+  "14.19": "2025-08-14"
+  "14.18": "2025-05-08"
+  "14.17": "2025-02-20"
+  "14.16": "2025-02-13"
+  "14.15": "2024-11-21"
+  "14.14": "2024-11-14"
+  "14.13": "2024-08-08"
+  "14.12": "2024-05-09"
+  "14.11": "2024-02-08"
+  "14.10": "2023-11-09"
+  "14.9": "2023-08-10"
+  "14.8": "2023-05-11"
+  "14.7": "2023-02-09"
+  "14.6": "2022-11-10"
+  "14.5": "2022-08-11"
+  "14.4": "2022-06-16"
+  "14.3": "2022-05-12"
+  "14.2": "2022-02-10"
+  "14.1": "2021-11-11"
+  "14.0": "2021-09-30"
+
 # Extensions shipped with PostgreSQL itself. Their fixes arrive with the server packages.
 bundled:
   - "amcheck"
@@ -140,8 +228,253 @@ bugs:
     action: "After updating, rebuild every index that was created or rebuilt with CONCURRENTLY."
     source: "https://www.postgresql.org/docs/release/14.4/"
 
+# Steps that belong to installing a minor release.
+minor_changes:
+  - id: "PG-2026-11-ABI"
+    fixed: ["18.7", "17.12", "16.16", "15.20", "14.25"]
+    level: "before"
+    probe: "third_party"
+    title: "Get extension packages rebuilt for this release, and install them in the same step"
+    action: "The fix for CVE-2026-6460 changed the interface between PostgreSQL and C extensions. Restart as soon as the files are replaced: until then new sessions can fail to load libraries. Extensions built in-house need a rebuild, and those written with pgrx need 0.19.4 or later."
+    source: "https://pganalyze.com/blog/5mins-postgres-18-7-security-release-cve-2026-6460"
+  - id: "PG-2026-11-ROLLBACK"
+    fixed: ["18.7", "17.12", "16.16", "15.20", "14.25"]
+    level: "before"
+    title: "Plan the way back: this release changes how row types are stored"
+    action: "Going back to an older minor release after creating or altering tables can make rows with composite values unreadable. Take a backup first, and update every standby too."
+    source: "https://postgrespro.ru/list/thread-id/2820080"
+  - id: "PG-2026-11-INCREMENTAL"
+    fixed: ["18.7", "17.12"]
+    level: "after"
+    settings: ["summarize_wal"]
+    title: "Take a new full backup if you use incremental backups"
+    action: "Existing incremental backups should not be trusted. Base later ones on the new full backup."
+    source: "https://www.postgresql.org/docs/release/18.7/"
+  - id: "PG-18.7-NO-INHERIT"
+    fixed: ["18.7"]
+    level: "after"
+    probe: "partition_no_inherit"
+    title: "Fix NOT NULL NO INHERIT constraints on partitioned tables"
+    action: "Drop them, or keep them with ALTER TABLE ... ALTER CONSTRAINT ... INHERIT, which fails if a partition holds NULLs in that column."
+    source: "https://www.postgresql.org/about/news/postgresql-187-1712-1616-1520-1425-and-19-rc-2-released-3442/"
+
 # Things to handle when an upgrade crosses into a major version.
 major_changes:
+  - major: 0
+    id: "UPG-BROKEN-DB"
+    level: "blocker"
+    probe: "broken_databases"
+    title: "A DROP DATABASE was interrupted and left databases nobody can connect to"
+    action: "Finish the job with DROP DATABASE. pg_upgrade refuses the cluster until then."
+    source: "https://www.postgresql.org/docs/current/pgupgrade.html"
+  - major: 0
+    from: [17, 99]
+    id: "UPG-SLOTS-LOST-WAL"
+    level: "blocker"
+    probe: "slots_lost"
+    title: "These logical replication slots have lost WAL they still need"
+    action: "Drop them. pg_upgrade refuses invalid slots, and their consumers need a new copy of the data anyway."
+    source: "https://www.postgresql.org/docs/current/pgupgrade.html"
+  - major: 0
+    from: [17, 99]
+    id: "UPG-SUBS-STATE"
+    level: "blocker"
+    probe: "subscriptions_not_ready"
+    title: "These tables are still being copied by a subscription"
+    action: "Wait until the first copy has finished. pg_upgrade refuses tables that are neither waiting nor ready."
+    source: "https://www.postgresql.org/docs/current/pgupgrade.html"
+  - major: 0
+    from: [17, 99]
+    id: "UPG-SUBS-ORIGIN"
+    level: "blocker"
+    probe: "subscriptions_no_origin"
+    title: "These subscriptions have no replication origin"
+    action: "Drop and create them again. pg_upgrade refuses the cluster until then."
+    source: "https://www.postgresql.org/docs/current/pgupgrade.html"
+  - major: 0
+    from: [12, 16]
+    id: "UPG-SUBS-OLD"
+    level: "before"
+    probe: "subscriptions"
+    title: "Subscriptions lose their position in this upgrade"
+    action: "Pause writes on the publisher or let the subscriber catch up, disable the subscriptions and write down their slots. Afterwards refresh them with copy_data = false. If you skip this, changes are lost or applied twice."
+    source: "https://www.postgresql.org/docs/current/pgupgrade.html"
+  - major: 0
+    from: [17, 99]
+    id: "UPG-SUBS-KEPT"
+    level: "before"
+    probe: "subscriptions"
+    title: "Disable subscriptions for the upgrade"
+    action: "ALTER SUBSCRIPTION ... DISABLE before you stop the server, and ENABLE after the upgrade. The new cluster needs enough max_replication_slots, or max_active_replication_origins from 18."
+    source: "https://www.postgresql.org/docs/current/pgupgrade.html"
+  - major: 0
+    id: "UPG-ORIGINS"
+    level: "before"
+    probe: "origins"
+    title: "Replication positions kept by other tools are not carried over"
+    action: "Save pg_replication_origin_status for these origins (pglogical, Spock, BDR and similar), and set the positions again afterwards. Otherwise changes are lost or applied twice."
+    source: "https://www.postgresql.org/docs/current/replication-origins.html"
+  - major: 0
+    id: "UPG-INSTALL-USER"
+    level: "before"
+    probe: "install_user"
+    title: "Create the new cluster with the same first superuser"
+    action: "Run initdb with -U and this name. pg_upgrade stops if the names differ."
+    source: "https://www.postgresql.org/docs/current/pgupgrade.html"
+  - major: 0
+    id: "UPG-SIZES"
+    level: "before"
+    probe: "build_sizes"
+    title: "Create the new cluster with the same block and WAL segment sizes"
+    action: "Use initdb --wal-segsize for the segment size. A different block size needs PostgreSQL built the same way."
+    source: "https://www.postgresql.org/docs/current/pgupgrade.html"
+  - major: 0
+    id: "UPG-INVALID-INDEXES"
+    level: "before"
+    probe: "invalid_indexes"
+    title: "Clean up invalid indexes"
+    action: "They are left over from a failed CREATE INDEX CONCURRENTLY. They slow writes, answer no query, and stay invalid after the upgrade. Drop or REINDEX them."
+    source: "https://www.postgresql.org/docs/current/sql-createindex.html"
+  - major: 0
+    id: "UPG-PATRONI"
+    level: "before"
+    probe: "patroni"
+    title: "Patroni: upgrade the primary by hand, then replace the cluster's state"
+    action: "Stop Patroni everywhere and run pg_upgrade on the primary. The new cluster has a new system identifier, so remove the old state with patronictl remove, and copy patroni.dynamic.json to the new data directory to keep the settings. Update patroni.yml, start Patroni on the primary, then empty the data directory of each standby and start it there. Check that your Patroni release supports the target: 4.0.7 for PostgreSQL 18, 4.1.6 for 19."
+    source: "https://patroni.github.io/latest/existing_data.html"
+  - major: 0
+    id: "UPG-CNPG"
+    level: "before"
+    probe: "cloudnativepg"
+    title: "CloudNativePG: upgrade by changing the image, not with pg_upgrade by hand"
+    action: "The operator shuts the cluster down, runs pg_upgrade and builds the replicas again. The new image must hold the same extensions."
+    source: "https://cloudnative-pg.io/docs/1.29/postgres_upgrades"
+  - major: 0
+    id: "UPG-CITUS-BEFORE"
+    level: "before"
+    extension: "citus"
+    title: "Citus: save its metadata on every node"
+    action: "Run SELECT citus_prepare_pg_upgrade() on the coordinator and all workers just before stopping them. pg_upgrade leaves the contents of Citus's own tables behind, so without this the cluster forgets its shards. All nodes go to the same PostgreSQL version in one maintenance window."
+    source: "https://docs.citusdata.com/en/v12.1/admin_guide/upgrading_citus.html"
+  - major: 0
+    id: "UPG-CITUS-AFTER"
+    level: "after"
+    extension: "citus"
+    title: "Citus: restore its metadata on every node before any other query"
+    action: "Run SELECT citus_finish_pg_upgrade() on the coordinator and all workers."
+    source: "https://docs.citusdata.com/en/v12.1/admin_guide/upgrading_citus.html"
+  - major: 0
+    id: "UPG-SPOCK"
+    level: "before"
+    extension: "spock"
+    title: "Active-active replication: upgrade one node at a time and rebuild its links"
+    action: "Move traffic away, drop the node's subscriptions, upgrade it, then add them again without copying data. Check that the replication extension can run between the two versions first."
+    source: "https://docs.pgedge.com/"
+  - major: 0
+    id: "UPG-PGLOGICAL"
+    level: "before"
+    extension: "pglogical"
+    title: "pglogical: drop its slots and subscriptions, and create them again afterwards"
+    action: "The slots and positions do not survive pg_upgrade. Managed services refuse to upgrade while they exist."
+    source: "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_UpgradeDBInstance.PostgreSQL.MajorVersion.Process"
+  - major: 0
+    id: "UPG-TIMESCALE"
+    level: "before"
+    extension: "timescaledb"
+    title: "TimescaleDB: stop its background jobs for the upgrade"
+    action: "Install the same TimescaleDB version for both PostgreSQL versions, and add timescaledb to shared_preload_libraries of the new cluster. pg_upgrade fails without it."
+    source: "https://www.tigerdata.com/docs/deploy/self-hosted/upgrades/upgrade-pg"
+  - major: 0
+    id: "UPG-ALTER-SYSTEM"
+    level: "before"
+    probe: "alter_system"
+    title: "Copy the settings made with ALTER SYSTEM"
+    action: "They live in postgresql.auto.conf in the old data directory, and pg_upgrade does not carry them over."
+    source: "https://www.postgresql.org/docs/current/pgupgrade.html"
+  - major: 0
+    id: "UPG-PHYSICAL-SLOTS"
+    level: "after"
+    probe: "physical_slots"
+    title: "Create physical replication slots again"
+    action: "pg_upgrade never copies them, and standbys cannot connect without theirs."
+    source: "https://www.postgresql.org/docs/current/pgupgrade.html"
+  - major: 0
+    id: "UPG-PGBACKREST"
+    level: "after"
+    probe: "pgbackrest"
+    title: "pgBackRest: run stanza-upgrade"
+    action: "Set pg-path to the new data directory and run pgbackrest --stanza=... stanza-upgrade. WAL archiving fails until you do."
+    source: "https://pgstef.github.io/2019/03/01/postgresql_major_version_upgrade_impact_on_pgbackrest.html"
+  - major: 0
+    id: "UPG-BACKUP"
+    level: "after"
+    probe: "wal_archiving"
+    title: "Take a full backup right after the upgrade"
+    action: "Backups and WAL from before it cannot restore the new cluster to a point in time. Archive to a new location, because WAL file names start over."
+    source: "https://cloudnative-pg.io/docs/1.29/postgres_upgrades"
+  - major: 0
+    id: "UPG-EXT-VIEWS"
+    level: "after"
+    probe: "extension_views"
+    title: "These views can block the update of an extension"
+    action: "They select from an extension's view. If ALTER EXTENSION ... UPDATE fails, save their definitions, drop them, update, and create them again."
+    source: "https://www.postgresql.org/docs/current/sql-alterextension.html"
+  - major: 0
+    id: "UPG-TABLESPACES"
+    level: "review"
+    probe: "tablespaces"
+    title: "Tablespaces need room and care"
+    action: "pg_upgrade writes beside the old files in each tablespace. Check the free space on each one, and the paths on every standby."
+    source: "https://www.postgresql.org/docs/current/pgupgrade.html"
+  - major: 0
+    id: "UPG-MANY-OBJECTS"
+    level: "review"
+    probe: "many_objects"
+    title: "Many objects make pg_upgrade slow"
+    action: "Its run time grows with the number of tables and large objects, not with the size of the data. Time it on a copy, and use --jobs."
+    source: "https://www.postgresql.org/docs/current/pgupgrade.html"
+  - major: 0
+    id: "UPG-LARGE-OBJECTS"
+    level: "review"
+    probe: "large_objects"
+    title: "Many large objects make pg_upgrade slow and hungry for memory"
+    action: "Time it on a copy. Remove orphans with vacuumlo first if the application leaves any behind."
+    source: "https://www.postgresql.org/docs/current/pgupgrade.html"
+  - major: 0
+    id: "UPG-ARCH"
+    level: "review"
+    probe: "trgm_index"
+    title: "Moving to another CPU type at the same time?"
+    action: "pg_trgm indexes built on x86 can give wrong results on ARM, and the other way round. Data files copied between them need a REINDEX of these indexes. A dump and restore or logical replication avoids the problem."
+    source: "https://www.postgresql.org/docs/release/18.0/"
+  - major: 14
+    id: "PG14-CONVERSIONS"
+    level: "blocker"
+    probe: "encoding_conversions"
+    title: "pg_upgrade refuses custom encoding conversions"
+    action: "Drop them, and create them again for the new version. Their functions take different arguments from PostgreSQL 14."
+    source: "https://www.postgresql.org/docs/release/14.0/"
+  - major: 14
+    id: "PG14-POSTFIX"
+    level: "blocker"
+    probe: "postfix_operators"
+    title: "pg_upgrade refuses custom postfix operators"
+    action: "Replace them with prefix operators or functions. PostgreSQL 14 removed postfix operators."
+    source: "https://www.postgresql.org/docs/release/14.0/"
+  - major: 14
+    id: "PG14-ANYARRAY"
+    level: "blocker"
+    probe: "old_polymorphics"
+    title: "pg_upgrade refuses aggregates and operators built on the old array functions"
+    action: "Drop them and create them again afterwards with anycompatiblearray and anycompatible."
+    source: "https://www.postgresql.org/docs/release/14.0/"
+  - major: 19
+    id: "PG19-MULE"
+    level: "blocker"
+    probe: "mule_databases"
+    title: "PostgreSQL 19 no longer supports the MULE_INTERNAL encoding"
+    action: "Dump these databases and load them again as UTF8."
+    source: "https://www.postgresql.org/docs/release/19.0/"
   - major: 0
     id: "UPG-PREPARED"
     level: "blocker"
@@ -310,6 +643,26 @@ major_changes:
     title: "pg_upgrade refuses database, role and tablespace names with line breaks"
     action: "Rename them."
     source: "https://www.postgresql.org/docs/release/19.0/"
+
+# System catalog names that went away or changed shape. Views that use them break.
+catalog:
+  - major: 14
+    gone: ["pg_stat_ssl.compression"]
+    changed: ["pg_get_keywords()", "pg_get_replication_slots()", "pg_lock_status()", "pg_prepared_statement()", "pg_stat_get_activity()"]
+  - major: 15
+    gone: ["pg_database.datlastsysoid", "pg_backup_start_time()", "pg_is_in_backup()", "pg_start_backup()", "pg_stop_backup()"]
+    changed: ["pg_get_publication_tables()"]
+  - major: 16
+    changed: ["pg_get_publication_tables()", "pg_get_replication_slots()", "pg_hba_file_rules()", "pg_ident_file_mappings()", "pg_prepared_statement()", "pg_stat_get_activity()", "pg_stat_get_subscription()"]
+  - major: 17
+    gone: ["pg_collation.colliculocale", "pg_database.daticulocale", "pg_stat_bgwriter.buffers_backend", "pg_stat_bgwriter.buffers_backend_fsync", "pg_stat_bgwriter.buffers_checkpoint", "pg_stat_bgwriter.checkpoint_sync_time", "pg_stat_bgwriter.checkpoint_write_time", "pg_stat_bgwriter.checkpoints_req", "pg_stat_bgwriter.checkpoints_timed", "pg_stat_progress_vacuum.max_dead_tuples", "pg_stat_progress_vacuum.num_dead_tuples", "pg_read_file_old()", "pg_rotate_logfile_old()", "pg_stat_get_bgwriter_buf_written_checkpoints()", "pg_stat_get_bgwriter_requested_checkpoints()", "pg_stat_get_bgwriter_timed_checkpoints()", "pg_stat_get_buf_fsync_backend()", "pg_stat_get_buf_written_backend()", "pg_stat_get_checkpoint_sync_time()", "pg_stat_get_checkpoint_write_time()"]
+    changed: ["pg_get_replication_slots()", "pg_stat_get_subscription()"]
+  - major: 18
+    gone: ["pg_attribute.attcacheoff", "pg_backend_memory_contexts.parent", "pg_stat_io.op_bytes", "pg_stat_wal.wal_sync", "pg_stat_wal.wal_sync_time", "pg_stat_wal.wal_write", "pg_stat_wal.wal_write_time", "pg_timezone_abbrevs()"]
+    changed: ["pg_get_backend_memory_contexts()", "pg_get_replication_slots()", "pg_stat_get_io()"]
+  - major: 19
+    gone: ["pg_stat_subscription_stats.sync_error_count"]
+    changed: ["pg_available_extension_versions()", "pg_available_extensions()", "pg_get_publication_tables()", "pg_get_replication_slots()"]
 
 cves_from: 14
 cves_source: "https://www.postgresql.org/support/security/"

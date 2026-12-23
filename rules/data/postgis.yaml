@@ -13,6 +13,13 @@ lines_source: "https://github.com/postgis/postgis/blob/master/NEWS"
 
 # Known bugs that are not CVEs. "probe" names a check compiled into pghop, never SQL.
 bugs:
+  - id: "POSTGIS-6142"
+    severity: "medium"
+    fixed: ["3.7.1"]
+    title: "Updating postgis_topology from 3.5 or older can damage its catalog entries, and pg_upgrade can then fail on the November 2026 PostgreSQL releases"
+    probe: "postgis_topology"
+    action: "Go straight to 3.7.1 or later. After updating, check that pg_upgrade --check passes on a copy."
+    source: "https://trac.osgeo.org/postgis/ticket/6142"
   - id: "POSTGIS-6173"
     severity: "medium"
     fixed: ["3.7.1", "3.6.5", "3.5.8"]
@@ -22,6 +29,7 @@ bugs:
     source: "https://github.com/postgis/postgis/blob/stable-3.7/NEWS"
 
 cves:
+  - {id: "CVE-2026-144605", cvss: 4.3, component: "contrib", module: "postgis_raster", fixed: ["3.7.1"], title: "ST_Reclass can read past the end of a string", source: "https://www.cve.org/CVERecord?id=CVE-2026-144605"}
   - {id: "CVE-2026-144604", cvss: 7.1, component: "contrib", module: "postgis_raster", fixed: ["3.7.1", "3.6.5", "3.5.8"], title: "ST_Reclass out-of-bounds read can crash the server", source: "https://osv.dev/vulnerability/CVE-2026-144604"}
   - {id: "CVE-2026-144603", cvss: 7.6, component: "contrib", module: "postgis_raster", fixed: ["3.7.0", "3.5.8", "3.4.7"], unconfirmed: ["3.6"], title: "Integer overflow creating raster bands", source: "https://radar.offseq.com/threat/cve-2026-144603-integer-overflow-or-wraparound-in-postgis-postgis-7ac8144555d5d433"}
   - {id: "CVE-2026-73515", cvss: 8.1, component: "core", fixed: ["3.7.0", "3.5.8", "3.4.7"], unconfirmed: ["3.6"], title: "Out-of-bounds read in FlatGeobuf parsing", source: "https://cvefocus.com/cve/CVE-2026-73515"}

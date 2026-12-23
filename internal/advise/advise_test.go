@@ -73,19 +73,21 @@ func want(t *testing.T, got, sub string, present bool) {
 func TestCheck(t *testing.T) {
 	pg := rules.Advisory{Fixed: []string{"18.6", "16.15"}}
 	ext := rules.Advisory{Introduced: "0.6.0", Fixed: []string{"0.8.2"}, Unconfirmed: []string{"0.7"}}
+	p := &rules.Doc{}
+	x := &rules.Doc{Extension: "x"}
 	for _, c := range []struct {
-		a     rules.Advisory
-		v     string
-		parts int
-		want  status
+		a    rules.Advisory
+		v    string
+		d    *rules.Doc
+		want status
 	}{
-		{pg, "18.5", 1, affected}, {pg, "18.6", 1, notAffected}, {pg, "18.10", 1, notAffected},
-		{pg, "17.1", 1, notAffected}, // 17 is not listed, so not affected
-		{pg, "19.0", 1, notAffected},
-		{ext, "0.5.1", 2, notAffected}, {ext, "0.6.2", 2, affected}, {ext, "0.7.4", 2, unconfirmed},
-		{ext, "0.8.1", 2, affected}, {ext, "0.8.2", 2, notAffected}, {ext, "1.0.0", 2, notAffected},
+		{pg, "18.5", p, affected}, {pg, "18.6", p, notAffected}, {pg, "18.10", p, notAffected},
+		{pg, "17.1", p, notAffected}, // 17 is not listed, so not affected
+		{pg, "19.0", p, notAffected},
+		{ext, "0.5.1", x, notAffected}, {ext, "0.6.2", x, affected}, {ext, "0.7.4", x, unconfirmed},
+		{ext, "0.8.1", x, affected}, {ext, "0.8.2", x, notAffected}, {ext, "1.0.0", x, notAffected},
 	} {
-		if got, _ := check(c.a, c.v, c.parts); got != c.want {
+		if got, _ := check(c.d, c.a, c.v); got != c.want {
 			t.Errorf("check(%s) = %v, want %v", c.v, got, c.want)
 		}
 	}
@@ -153,12 +155,12 @@ func TestDroppedCompanionExtensionIsRespected(t *testing.T) {
 
 func TestBlockers(t *testing.T) {
 	probes := map[string][]string{"btree_gist_inet": {"public.net_idx"}}
-	s := snap("16.16", probes, "adminpack@2.1", "btree_gist@1.7", "timescaledb@2.20.0")
+	s := snap("16.16", probes, "adminpack@2.1", "btree_gist@1.7", "pg_search@0.20.0")
 	r := analyze(t, s, 19)
 	got := titles(r.Plan.Blockers)
 	want(t, got, "adminpack", true)
 	want(t, got, "inet or cidr", true)
-	want(t, got, "Confirm timescaledb", true)
+	want(t, got, "Confirm pg_search", true)
 	want(t, titles(analyze(t, s, 18).Plan.Blockers), "inet or cidr", false)
 }
 
@@ -286,4 +288,128 @@ func TestMatchingCollationOnlyMattersForMajorUpgrades(t *testing.T) {
 func TestUnrecordedCollationIsNotReportedFine(t *testing.T) {
 	c := inspect.Collation{Name: "database default", Default: true, Indexes: []string{"public.i"}}
 	want(t, strings.Join(analyze(t, withColl(snap("14.25", nil), c), 18).Notes, " "), "no text sorting version to compare for app", true)
+}
+
+// --- failures people reported, replayed
+
+// Order of two step titles in a plan.
+func ordered(t *testing.T, plan, first, second string) {
+	t.Helper()
+	a, b := strings.Index(plan, first), strings.Index(plan, second)
+	if a < 0 || b < 0 || a > b {
+		t.Errorf("want %q before %q in:\n%s", first, second, plan)
+	}
+}
+
+// PostgreSQL 16.16 and its siblings stop every TimescaleDB job, unless TimescaleDB goes first.
+func TestExtensionThatBreaksOnTheNewMinorGoesFirst(t *testing.T) {
+	got := titles(analyze(t, snap("16.15", nil, "timescaledb@2.27.2"), 16).Plan.Steps)
+	ordered(t, got, "Update timescaledb 2.27.2 to 2.32.3 before PostgreSQL itself", "Update PostgreSQL 16.15 to 16.16")
+	if strings.Count(got, "Update timescaledb") != 1 {
+		t.Errorf("one TimescaleDB update is enough:\n%s", got)
+	}
+	// Its own line never got a fix, so the plan has to leave the line.
+	got = titles(analyze(t, snap("16.15", nil, "timescaledb@2.25.2"), 16).Plan.Steps)
+	want(t, got, "Update timescaledb 2.25.2 to 2.26.4", false)
+	ordered(t, got, "before PostgreSQL itself", "Update PostgreSQL 16.15 to 16.16")
+	// Already there: that is a fault now, not a step for later.
+	want(t, ids(analyze(t, snap("16.16", nil, "timescaledb@2.27.2"), 16)), "TS-11015bug", true)
+	want(t, ids(analyze(t, snap("16.15", nil, "timescaledb@2.27.2"), 16)), "TS-11015bug", false)
+}
+
+func TestPartmanWorkerOnlyMattersWhenPreloaded(t *testing.T) {
+	want(t, ids(analyze(t, snap("18.7", nil, "pg_partman@5.5.0"), 18)), "PARTMAN-891", false)
+	s := snap("18.7", nil, "pg_partman@5.5.0")
+	s.Probes = map[string][]string{"pg_partman_bgw": {"pg_partman_bgw is preloaded"}}
+	want(t, ids(analyze(t, s, 18)), "PARTMAN-891", true)
+}
+
+// TimescaleDB must be the same version on both sides, and none runs on both 14 and 18.
+func TestTwoStepUpgradeWhenNoReleaseBridges(t *testing.T) {
+	r := analyze(t, snap("14.20", map[string][]string{"text_index": {"public.i"}}, "timescaledb@2.17.2", "vector@0.7.4"), 18)
+	if len(r.Plan.Blockers) > 0 || r.Plan.Target != "17.12" || r.Plan.Then == nil || r.Plan.Then.Target != "18.7" || r.Plan.Then.Then != nil {
+		t.Fatalf("got %+v", r.Plan)
+	}
+	second := titles(r.Plan.Then.Steps)
+	want(t, second, "Update PostgreSQL 14", false)
+	want(t, second, "Update timescaledb", false) // the first upgrade ends on one that works for both
+	want(t, titles(r.Plan.Steps), "after: Then update timescaledb to 2.32.3 right away", true)
+	want(t, second, "Update vector", false) // done in the first upgrade
+	if r := analyze(t, snap("15.20", nil, "timescaledb@2.28.5"), 18); r.Plan.Then != nil || len(r.Plan.Blockers) > 0 {
+		t.Errorf("15 to 18 is direct, got %+v", r.Plan)
+	}
+}
+
+// pgaudit has no update path between majors, and pg_repack has none at all.
+func TestExtensionsWithoutAnUpdatePathAreRecreated(t *testing.T) {
+	cmds := func(ss []Step) string {
+		var o []string
+		for _, s := range ss {
+			o = append(o, s.Phase+" "+strings.Join(s.Commands, " "))
+		}
+		return strings.Join(o, "\n")
+	}
+	got := cmds(analyze(t, snap("16.16", nil, "pgaudit@16.1", "pg_repack@1.5.0"), 18).Plan.Steps)
+	want(t, got, `DROP EXTENSION "pg_repack"; CREATE EXTENSION "pg_repack";`, true)
+	want(t, got, `after -- install the pgaudit 18.1 package first, then in: app DROP EXTENSION "pgaudit"; CREATE EXTENSION "pgaudit";`, true)
+	got = cmds(analyze(t, snap("16.16", nil, "pgaudit@16.1"), 16).Plan.Steps)
+	want(t, got, `ALTER EXTENSION "pgaudit" UPDATE TO '16.2';`, true)
+}
+
+func TestPgauditLines(t *testing.T) {
+	for v, lost := range map[string]bool{"16.1": true, "16.2": false, "1.7.1": true, "1.7.2": false, "18.0": true, "19.0": false} {
+		pg := map[string]string{"16": "16.16", "1.": "15.20", "18": "18.7", "19": "19.0"}[v[:2]]
+		want(t, ids(analyze(t, snap(pg, nil, "pgaudit@"+v), 0)), "PGAUDIT-LOST-DDL", lost)
+	}
+}
+
+// Aurora 15 to 16 and self-hosted 16 to 17 upgrades failed on monitoring views like these.
+func TestViewsOnRemovedSystemColumns(t *testing.T) {
+	s := snap("16.16", nil)
+	s.Databases[0].Catalog = []inspect.CatalogUse{
+		{Kind: "view", Name: "mon.ckpt", Names: []string{"pg_stat_bgwriter", "pg_stat_bgwriter.checkpoints_timed"}},
+		{Kind: "view", Name: "mon.fine", Names: []string{"pg_stat_bgwriter", "pg_stat_bgwriter.buffers_clean"}},
+		{Kind: "function", Name: "mon.f()", Names: []string{"pg_stat_wal", "pg_stat_wal.wal_sync"}},
+	}
+	r := analyze(t, s, 18)
+	want(t, titles(r.Plan.Blockers), "PostgreSQL 17 removed", true)
+	if o := r.Plan.Blockers[0].Objects; len(o) != 1 || o[0] != "app: mon.ckpt uses pg_stat_bgwriter.checkpoints_timed" {
+		t.Errorf("got %v", o)
+	}
+	want(t, titles(r.Plan.Steps), "before: Correct functions that use system columns or functions PostgreSQL 18 removed", true)
+	want(t, titles(analyze(t, s, 16).Plan.Blockers), "removed", false)
+}
+
+func TestNovemberMinorNeedsRebuiltExtensions(t *testing.T) {
+	r := analyze(t, snap("17.11", nil, "vector@0.8.7", "pg_trgm@1.6"), 17)
+	ordered(t, titles(r.Plan.Steps), "Get extension packages rebuilt", "Update PostgreSQL 17.11")
+	if o := r.Plan.Steps[0].Objects; len(o) != 1 || o[0] != "vector" {
+		t.Errorf("only extensions from outside need it, got %v", o)
+	}
+	want(t, titles(analyze(t, snap("17.11", nil, "pg_trgm@1.6"), 17).Plan.Steps), "Get extension packages rebuilt", false)
+	want(t, titles(analyze(t, snap("17.12", nil, "vector@0.8.7"), 17).Plan.Steps), "Get extension packages rebuilt", false)
+}
+
+func TestReplicationSetups(t *testing.T) {
+	s := snap("16.16", nil, "citus@13.6-1")
+	s.Probes = map[string][]string{"patroni": {"Patroni heartbeat"}, "subscriptions": {"sub in app"}, "origins": {"spk_x"}, "pgbackrest": {"x"},
+		"physical_slots": {"node2"}, "wal_archiving": {"x"}, "install_user": {"admin"}, "slots_lost": {"s"}}
+	r := analyze(t, s, 17)
+	got := titles(r.Plan.Steps)
+	for _, w := range []string{"before: Patroni:", "before: Subscriptions lose their position", "before: Replication positions kept by other tools", "before: Citus: save",
+		"after: Citus: restore", "after: pgBackRest: run stanza-upgrade", "after: Create physical replication slots again", "after: Take a full backup", "same first superuser"} {
+		want(t, got, w, true)
+	}
+	want(t, titles(r.Plan.Blockers), "lost WAL", false) // pg_upgrade ignores slots before 17
+	s.Version = "17.12"
+	want(t, titles(analyze(t, s, 18).Plan.Blockers), "lost WAL", true)
+}
+
+func TestLimitedScansSaySo(t *testing.T) {
+	s := snap("18.7", nil)
+	s.Standby, s.Limited, s.Unchecked = true, true, []string{"app: collations: denied"}
+	got := strings.Join(analyze(t, s, 18).Notes, "\n")
+	for _, w := range []string{"this is a standby", "GRANT pg_monitor", "result is missing: app: collations: denied"} {
+		want(t, got, w, true)
+	}
 }

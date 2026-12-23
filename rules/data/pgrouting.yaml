@@ -1,0 +1,22 @@
+product: "pgrouting"
+extension: "pgrouting"
+as_of: "2026-12-23"
+coverage: "The current 4.x and 3.x releases and the CVE records of December 2026. Support for PostgreSQL 19 is not documented."
+
+lines:
+  - {line: "4.1", latest: "4.1.0", pg: [14, 18], notes: "Several functions changed their signatures between 3.x and 4.x, so test your queries."}
+  - {line: "3.8", latest: "3.8.0", pg: [13, 18]}
+lines_source: "https://github.com/pgRouting/pgrouting/blob/v4.1.0/NEWS.md"
+
+# When each version came out, to tell how long a fix has been available.
+released:
+  "4.1.0": "2026-12-23"
+  "4.0.3": "2026-11-25"
+  "4.0.2": "2026-09-05"
+  "4.0.1": "2026-01-31"
+  "4.0.0": "2025-11-07"
+  "3.8.0": "2025-04-30"
+
+cves_source: "https://www.cve.org/"
+cves:
+  - {id: "CVE-2026-144602", cvss: 6.5, component: "core", fixed: ["4.1.0"], title: "A NULL restriction path crashes the backend", source: "https://www.cve.org/CVERecord?id=CVE-2026-144602"}

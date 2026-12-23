@@ -1,0 +1,50 @@
+product: "pg_partman"
+extension: "pg_partman"
+as_of: "2026-12-23"
+coverage: "The current 5.x and 4.x releases, the CVE records of September 2026, and the November 2026 background worker failure. Whether 4.7 works on PostgreSQL 17 or later is not documented."
+
+lines:
+  - {line: "5.5", latest: "5.5.1", pg: [14, 19], breaking: true, notes: "From 5.5.0 the background worker runs as the role partman_maintainer unless pg_partman_bgw.role is set, and fails if that role is missing. Coming from 4.x, migrate trigger-based sets first and update to 5.0.0 and 5.0.1 in separate transactions."}
+  - {line: "4.7", latest: "4.7.4", pg: [12, 16]}
+lines_source: "https://github.com/pgpartman/pg_partman/blob/v5.5.1/CHANGELOG.md"
+
+# When each version came out, to tell how long a fix has been available.
+released:
+  "5.5.1": "2026-11-17"
+  "5.5.0": "2026-07-22"
+  "5.4.3": "2026-03-05"
+  "5.4.2": "2026-02-17"
+  "5.4.1": "2026-02-09"
+  "5.4.0": "2026-01-05"
+  "5.3.1": "2025-10-16"
+  "5.3.0": "2025-09-26"
+  "5.2.4": "2025-01-02"
+  "5.2.3": "2024-12-20"
+  "5.2.2": "2024-12-10"
+  "5.2.1": "2024-12-02"
+  "5.2.0": "2024-11-22"
+  "5.1.0": "2024-04-02"
+  "5.0.1": "2024-01-05"
+  "5.0.0": "2023-09-21"
+  "4.7.4": "2023-09-08"
+
+# Known bugs that are not CVEs. "probe" names a check compiled into pghop, never SQL.
+bugs:
+  - id: "PARTMAN-891"
+    severity: "high"
+    fixed: ["5.5.1"]
+    servers: ["18.7", "17.12", "16.16", "15.20", "14.25"]
+    title: "The background worker fails on every run on the November 2026 PostgreSQL releases, so partitions are no longer created"
+    probe: "pg_partman_bgw"
+    action: "Update pg_partman, or run partman.run_maintenance_proc() from another scheduler meanwhile."
+    source: "https://github.com/pgpartman/pg_partman/issues/891"
+
+cves_source: "https://www.cve.org/"
+cves:
+  - {id: "CVE-2026-61781", cvss: 9.9, component: "core", fixed: ["5.5.0"], title: "SQL injection in create_partition_time() allows superuser access", source: "https://www.cve.org/CVERecord?id=CVE-2026-61781"}
+  - {id: "CVE-2026-61817", cvss: 8.5, component: "core", fixed: ["5.5.0"], title: "SQL injection through the time decoder allows privilege escalation", source: "https://www.cve.org/CVERecord?id=CVE-2026-61817"}
+  - {id: "CVE-2026-61818", cvss: 8.5, component: "core", fixed: ["5.5.0"], title: "SQL injection in undo partition through the time encoder", source: "https://www.cve.org/CVERecord?id=CVE-2026-61818"}
+  - {id: "CVE-2026-61819", cvss: 8.5, component: "core", fixed: ["5.5.0"], title: "SQL injection when pg_jobmon handles an exception", source: "https://www.cve.org/CVERecord?id=CVE-2026-61819"}
+  - {id: "CVE-2026-61820", cvss: 8.5, component: "core", fixed: ["5.5.0"], title: "SQL injection when inheriting template properties", source: "https://www.cve.org/CVERecord?id=CVE-2026-61820"}
+  - {id: "CVE-2026-61821", cvss: 8.5, component: "core", fixed: ["5.5.0"], title: "Retention can move child tables between schemas without permission", source: "https://www.cve.org/CVERecord?id=CVE-2026-61821"}
+  - {id: "CVE-2026-61822", cvss: 6.5, component: "core", fixed: ["5.5.0"], title: "One user can stop maintenance for all partition sets", source: "https://www.cve.org/CVERecord?id=CVE-2026-61822"}

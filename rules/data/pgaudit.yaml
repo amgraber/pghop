@@ -1,0 +1,55 @@
+product: "pgaudit"
+extension: "pgaudit"
+update: "recreate_major"
+how: "Note your pgaudit settings first: SHOW ALL does not list those set per role or database."
+as_of: "2026-12-23"
+coverage: "One release line per PostgreSQL major. No CVE names pgaudit itself; distributions list it because they ship it with PostgreSQL."
+
+lines:
+  - {line: "19", latest: "19.0", pg: [19, 19]}
+  - {line: "18", latest: "18.1", pg: [18, 18]}
+  - {line: "17", latest: "17.2", pg: [17, 17]}
+  - {line: "16", latest: "16.2", pg: [16, 16]}
+  - {line: "1.7", latest: "1.7.2", pg: [15, 15]}
+  - {line: "1.6", latest: "1.6.4", pg: [14, 14]}
+  - {line: "1.5", latest: "1.5.3", pg: [13, 13]}
+  - {line: "1.4", latest: "1.4.3", pg: [12, 12]}
+lines_source: "https://github.com/pgaudit/pgaudit/tags"
+
+# When each version came out, to tell how long a fix has been available.
+released:
+  "19.0": "2026-11-17"
+  "18.1": "2026-11-17"
+  "18.0": "2025-09-24"
+  "17.2": "2026-11-17"
+  "17.1": "2025-02-19"
+  "17.0": "2024-05-27"
+  "16.2": "2026-11-17"
+  "16.1": "2025-02-19"
+  "16.0": "2023-09-05"
+  "1.7.2": "2026-11-17"
+  "1.7.1": "2025-02-19"
+  "1.7.0": "2022-06-14"
+  "1.6.4": "2026-11-17"
+  "1.6.3": "2025-02-19"
+  "1.6.2": "2022-02-25"
+  "1.6.1": "2021-11-04"
+  "1.6.0": "2021-08-05"
+  "1.5.3": "2025-02-19"
+  "1.5.2": "2022-02-25"
+  "1.5.1": "2021-11-04"
+  "1.5.0": "2020-09-09"
+  "1.4.3": "2022-02-25"
+  "1.4.2": "2021-11-04"
+  "1.4.1": "2020-10-05"
+  "1.4.0": "2019-08-07"
+
+# Known bugs that are not CVEs. "probe" names a check compiled into pghop, never SQL.
+bugs:
+  - id: "PGAUDIT-LOST-DDL"
+    severity: "high"
+    fixed: ["19.0", "18.1", "17.2", "16.2", "1.7.2", "1.6.4"]
+    title: "Adding a foreign key can leave the DDL statement out of the audit log, and pgaudit.log_rows can log a bogus record or crash the backend"
+    action: "Check the audit log for gaps if you rely on it as evidence."
+    source: "https://github.com/pgaudit/pgaudit/commit/c4c9c5a"
+

@@ -14,7 +14,10 @@ import (
 )
 
 // Versions end up in commands people copy, so nothing but version characters is allowed.
-var versionRE = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*$`)
+// Citus adds a schema revision: 15.0-1.
+var versionRE = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*(-[0-9]+)?$`)
+
+var catalogRE = regexp.MustCompile(`^[a-z0-9_]+(\.[a-z0-9_]+|\(\))?$`)
 
 // Doc is one product's rules file.
 type Doc struct {
@@ -31,6 +34,27 @@ type Doc struct {
 	CVEsSource   string        `yaml:"cves_source"`
 	CVEsFrom     int           `yaml:"cves_from"` // lowest PostgreSQL major whose CVEs are tracked
 	MajorChanges []MajorChange `yaml:"major_changes"`
+	// MinorChanges are steps that belong to a minor release, before or after installing it.
+	MinorChanges []MinorChange `yaml:"minor_changes"`
+	// How is advice that applies to every update of this extension.
+	How string `yaml:"how"`
+	// Update says how to change versions when ALTER EXTENSION cannot: "recreate" always,
+	// "recreate_major" when the new version is for another PostgreSQL major.
+	Update string `yaml:"update"`
+	// Bridge means the same extension version must run on both sides of a major upgrade.
+	Bridge bool `yaml:"bridge"`
+	// Released maps a version to its release date, to tell how long a fix has been out.
+	Released map[string]string `yaml:"released"`
+	// Catalog lists system catalog names that went away or changed, per PostgreSQL major.
+	Catalog []CatalogChange `yaml:"catalog"`
+}
+
+// CatalogChange names system columns ("pg_database.datlastsysoid"), whole relations and
+// functions ("pg_start_backup()") that user views and functions may rely on.
+type CatalogChange struct {
+	Major   int      `yaml:"major"`
+	Gone    []string `yaml:"gone"`
+	Changed []string `yaml:"changed"`
 }
 
 // Line is a release line, newest first in the file.
@@ -44,6 +68,16 @@ type Line struct {
 	Libs  map[string]string `yaml:"libs"`
 	Drops []string          `yaml:"drops"`
 	Notes string            `yaml:"notes"`
+	// Package is the release to install when its SQL version (latest) does not name it.
+	Package string `yaml:"package"`
+}
+
+// Install is the release to get from the package manager.
+func (l Line) Install() string {
+	if l.Package != "" {
+		return l.Package
+	}
+	return l.Latest
 }
 
 // Supports reports whether the line runs on a PostgreSQL major.
@@ -65,6 +99,19 @@ type Advisory struct {
 	Probe       string   `yaml:"probe"`
 	Action      string   `yaml:"action"`
 	Source      string   `yaml:"source"`
+	// Servers limits an extension's advisory to these PostgreSQL releases and later ones
+	// on the same major. The extension must be fixed before PostgreSQL gets there.
+	Servers []string `yaml:"servers"`
+}
+
+// On reports whether the advisory applies to a server version.
+func (a Advisory) On(server string) bool {
+	for _, s := range a.Servers {
+		if version.Major(s) == version.Major(server) && !version.Less(server, s) {
+			return true
+		}
+	}
+	return len(a.Servers) == 0
 }
 
 // MajorChange applies when an upgrade crosses into Major, or to every major upgrade when
@@ -82,6 +129,18 @@ type MajorChange struct {
 	Source    string   `yaml:"source"`
 }
 
+// MinorChange applies when a plan crosses one of the Fixed minor releases.
+type MinorChange struct {
+	ID       string   `yaml:"id"`
+	Fixed    []string `yaml:"fixed"`
+	Level    string   `yaml:"level"` // before or after
+	Settings []string `yaml:"settings"`
+	Probe    string   `yaml:"probe"`
+	Title    string   `yaml:"title"`
+	Action   string   `yaml:"action"`
+	Source   string   `yaml:"source"`
+}
+
 // Probes are the only checks a rule may ask for. Rules never contain SQL, so a
 // tampered rules store cannot run queries on a scanned server.
 var Probes = map[string]bool{
@@ -90,6 +149,10 @@ var Probes = map[string]bool{
 	"prepared_xacts": true, "closed_databases": true, "reg_columns": true, "aclitem_columns": true,
 	"not_null_inheritance": true, "logical_slots": true, "standbys": true, "newline_names": true,
 	"checksums_off": true, "gist": true, "brin": true, "btree_interval": true, "btree_gist_float": true, "ltree_index": true, "hnsw": true, "geography": true,
+	"trgm_index": true, "invalid_indexes": true, "encoding_conversions": true, "postfix_operators": true, "old_polymorphics": true,
+	"many_objects": true, "large_objects": true, "subscriptions": true, "subscriptions_not_ready": true, "subscriptions_no_origin": true,
+	"origins": true, "slots_lost": true, "physical_slots": true, "patroni": true, "cloudnativepg": true, "pgbackrest": true, "wal_archiving": true,
+	"broken_databases": true, "tablespaces": true, "install_user": true, "build_sizes": true, "mule_databases": true, "alter_system": true, "extension_views": true, "partition_no_inherit": true, "third_party": true, "postgis_topology": true, "pg_partman_bgw": true,
 }
 
 // Libs are the system libraries whose version pghop can read from the server.
@@ -99,6 +162,24 @@ var Libs = map[string]bool{"geos": true}
 type Set struct {
 	Postgres   *Doc
 	Extensions []*Doc
+}
+
+// LineOf names the release line of a version. Products number their lines differently:
+// pgaudit has 1.7 for PostgreSQL 15 but 16 for PostgreSQL 16.
+func (d *Doc) LineOf(v string) string {
+	best := ""
+	for _, l := range d.Lines {
+		if len(l.Line) > len(best) && (v == l.Line || strings.HasPrefix(v, l.Line+".") || strings.HasPrefix(v, l.Line+"-")) {
+			best = l.Line
+		}
+	}
+	if best != "" {
+		return best
+	}
+	if d.Extension == "" {
+		return version.Line(v, 1)
+	}
+	return version.Line(v, 2)
 }
 
 // ForExtension finds the rules covering an installed extension.
@@ -139,7 +220,7 @@ func Parse(body []byte) (*Doc, error) {
 		return nil, fmt.Errorf("%s: as_of: %w", d.Product, err)
 	}
 	for _, l := range d.Lines {
-		if !versionRE.MatchString(l.Latest) {
+		if !versionRE.MatchString(l.Latest) || (l.Package != "" && !versionRE.MatchString(l.Package)) {
 			return nil, fmt.Errorf("%s: bad version %q", d.Product, l.Latest)
 		}
 	}
@@ -158,6 +239,23 @@ func Parse(body []byte) (*Doc, error) {
 			}
 		}
 	}
+	switch d.Update {
+	case "", "recreate", "recreate_major":
+	default:
+		return nil, fmt.Errorf("%s: unknown update %q", d.Product, d.Update)
+	}
+	for v, day := range d.Released {
+		if _, err := time.Parse(time.DateOnly, day); err != nil || !versionRE.MatchString(v) {
+			return nil, fmt.Errorf("%s: bad release date %q for %q", d.Product, day, v)
+		}
+	}
+	for _, c := range d.Catalog {
+		for _, n := range append(append([]string{}, c.Gone...), c.Changed...) {
+			if !catalogRE.MatchString(n) {
+				return nil, fmt.Errorf("%s: bad catalog name %q", d.Product, n)
+			}
+		}
+	}
 	seen := map[string]bool{}
 	for _, a := range append(append([]Advisory{}, d.CVEs...), d.Bugs...) {
 		if a.ID == "" || a.Title == "" || len(a.Fixed) == 0 {
@@ -170,9 +268,19 @@ func Parse(body []byte) (*Doc, error) {
 		if a.Source == "" && d.CVEsSource == "" {
 			return nil, fmt.Errorf("%s: %s has no source", d.Product, a.ID)
 		}
-		for _, v := range append([]string{a.Introduced}, a.Fixed...) {
+		for _, v := range append(append([]string{a.Introduced}, a.Fixed...), a.Servers...) {
 			if v != "" && !versionRE.MatchString(v) {
 				return nil, fmt.Errorf("%s: %s has a bad version %q", d.Product, a.ID, v)
+			}
+		}
+	}
+	for _, c := range d.MinorChanges {
+		if c.ID == "" || c.Title == "" || c.Source == "" || len(c.Fixed) == 0 || (c.Level != "before" && c.Level != "after") {
+			return nil, fmt.Errorf("%s: minor change %q needs id, title, source, fixed and a level of before or after", d.Product, c.ID)
+		}
+		for _, v := range c.Fixed {
+			if !versionRE.MatchString(v) {
+				return nil, fmt.Errorf("%s: %s has a bad version %q", d.Product, c.ID, v)
 			}
 		}
 	}
@@ -206,6 +314,9 @@ func (d *Doc) Lint() []error {
 		}
 	}
 	for _, c := range d.MajorChanges {
+		probe(c.ID, c.Probe)
+	}
+	for _, c := range d.MinorChanges {
 		probe(c.ID, c.Probe)
 	}
 	for i := 1; i < len(d.Lines); i++ {

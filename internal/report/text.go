@@ -60,30 +60,12 @@ func Text(w io.Writer, r *advise.Report, all bool) error {
 		objects(b, f.Objects)
 	}
 
-	fmt.Fprintf(b, "\nPLAN: %s -> %s\n", r.Plan.From, r.Plan.Target)
-	if len(r.Plan.Blockers) > 0 {
-		b.WriteString("\n  RESOLVE FIRST\n")
-		for _, s := range r.Plan.Blockers {
-			step(b, "  ! ", s)
-		}
-	}
-	if len(r.Plan.Steps) == 0 && len(r.Plan.Blockers) == 0 {
-		b.WriteString("  Nothing to do.\n")
-	}
-	phase := ""
-	names := map[string]string{"now": "NOW", "before": "BEFORE THE MAJOR UPGRADE", "upgrade": "MAJOR UPGRADE", "after": "AFTER", "later": "LATER, OPTIONAL"}
-	for i, s := range r.Plan.Steps {
-		if s.Phase != phase {
-			phase = s.Phase
-			fmt.Fprintf(b, "\n  %s\n", names[phase])
-		}
-		step(b, fmt.Sprintf("  %d. ", i+1), s)
-	}
-	if len(r.Plan.Review) > 0 {
-		b.WriteString("\n  CHECK YOUR CONFIG AND CODE FOR\n")
-		for _, s := range r.Plan.Review {
-			step(b, "  - ", s)
-		}
+	if r.Plan.Then == nil {
+		plan(b, "PLAN", &r.Plan)
+	} else {
+		b.WriteString("\nTwo upgrades are needed: an extension you use has no release that runs on both versions.\n")
+		plan(b, "PLAN 1 OF 2", &r.Plan)
+		plan(b, "PLAN 2 OF 2", r.Plan.Then)
 	}
 	b.WriteString("\nNOTES\n")
 	for _, n := range r.Notes {
@@ -91,6 +73,34 @@ func Text(w io.Writer, r *advise.Report, all bool) error {
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+func plan(b *strings.Builder, name string, p *advise.Plan) {
+	fmt.Fprintf(b, "\n%s: %s -> %s\n", name, p.From, p.Target)
+	if len(p.Blockers) > 0 {
+		b.WriteString("\n  RESOLVE FIRST\n")
+		for _, s := range p.Blockers {
+			step(b, "  ! ", s)
+		}
+	}
+	if len(p.Steps) == 0 && len(p.Blockers) == 0 {
+		b.WriteString("  Nothing to do.\n")
+	}
+	phase := ""
+	names := map[string]string{"now": "NOW", "before": "BEFORE THE MAJOR UPGRADE", "upgrade": "MAJOR UPGRADE", "after": "AFTER", "later": "LATER, OPTIONAL"}
+	for i, s := range p.Steps {
+		if s.Phase != phase {
+			phase = s.Phase
+			fmt.Fprintf(b, "\n  %s\n", names[phase])
+		}
+		step(b, fmt.Sprintf("  %d. ", i+1), s)
+	}
+	if len(p.Review) > 0 {
+		b.WriteString("\n  CHECK YOUR CONFIG AND CODE FOR\n")
+		for _, s := range p.Review {
+			step(b, "  - ", s)
+		}
+	}
 }
 
 func step(b *strings.Builder, mark string, s advise.Step) {
@@ -141,7 +151,9 @@ func copyClean(v reflect.Value) reflect.Value {
 		out.Elem().Set(copyClean(v.Elem()))
 	case reflect.Struct:
 		for i := 0; i < v.NumField(); i++ {
-			out.Field(i).Set(copyClean(v.Field(i)))
+			if v.Type().Field(i).IsExported() {
+				out.Field(i).Set(copyClean(v.Field(i)))
+			}
 		}
 	case reflect.Slice:
 		if v.IsNil() {

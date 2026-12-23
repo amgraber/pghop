@@ -3,6 +3,7 @@ package advise
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,6 +30,9 @@ type Finding struct {
 	Action    string   `json:"action,omitempty"`
 	Objects   []string `json:"objects,omitempty"`
 	Source    string   `json:"source,omitempty"`
+	Released  string   `json:"released,omitempty"` // when FixedIn came out
+
+	server bool // the bug only shows on certain PostgreSQL releases
 }
 
 // Step is one ordered action in the plan.
@@ -48,16 +52,20 @@ type Plan struct {
 	Blockers []Step `json:"blockers,omitempty"`
 	Steps    []Step `json:"steps"`
 	Review   []Step `json:"review,omitempty"`
+	// Then is a second upgrade, for when no extension release bridges the whole distance.
+	Then *Plan `json:"then,omitempty"`
 }
 
 // Report is the full result.
 type Report struct {
-	Format   int       `json:"format"` // raised when a field changes meaning or goes away
-	Server   string    `json:"server"`
-	Version  string    `json:"version"`
-	Findings []Finding `json:"findings"`
-	Plan     Plan      `json:"plan"`
-	Notes    []string  `json:"notes,omitempty"`
+	Format    int       `json:"format"` // raised when a field changes meaning or goes away
+	Server    string    `json:"server"`
+	Scanned   string    `json:"scanned,omitempty"` // when the server was read
+	RulesAsOf string    `json:"rules_as_of"`
+	Version   string    `json:"version"`
+	Findings  []Finding `json:"findings"`
+	Plan      Plan      `json:"plan"`
+	Notes     []string  `json:"notes,omitempty"`
 }
 
 type installed struct {
@@ -75,9 +83,19 @@ func Analyze(s *inspect.Snapshot, r *rules.Set, target int, now time.Time) (*Rep
 		return nil, fmt.Errorf("the rules have no data for PostgreSQL %d; update the rules", major)
 	}
 	exts := collect(s)
-	rep := &Report{Format: 1, Server: s.FullVersion, Version: s.Version}
+	rep := &Report{Format: 1, Server: s.FullVersion, Version: s.Version, Scanned: s.Taken, RulesAsOf: r.Postgres.AsOf}
 	rep.Findings = append(serverFindings(s, r, line, exts, now), extensionFindings(s, r, exts)...)
 	rep.Findings = append(append(rep.Findings, missingRequirements(s)...), collationFindings(s)...)
+	for i := range rep.Findings {
+		f := &rep.Findings[i]
+		d := r.Postgres
+		if f.Product != "PostgreSQL" {
+			d = r.ForExtension(f.Product)
+		}
+		if d != nil {
+			f.Released = d.Released[f.FixedIn]
+		}
+	}
 	sort.SliceStable(rep.Findings, func(i, j int) bool {
 		a, b := rep.Findings[i], rep.Findings[j]
 		if Rank(a.Severity) != Rank(b.Severity) {
@@ -86,7 +104,7 @@ func Analyze(s *inspect.Snapshot, r *rules.Set, target int, now time.Time) (*Rep
 		return a.CVSS > b.CVSS
 	})
 	if target == 0 {
-		target = defaultTarget(r, exts, major)
+		target = defaultTarget(s, r, exts, major)
 	}
 	if target < major {
 		return nil, fmt.Errorf("target %d is older than the running major %d", target, major)
@@ -95,9 +113,90 @@ func Analyze(s *inspect.Snapshot, r *rules.Set, target int, now time.Time) (*Rep
 	if !ok {
 		return nil, fmt.Errorf("the rules have no data for PostgreSQL %d", target)
 	}
-	rep.Plan = plan(s, r, exts, line, tline)
+	rep.Plan = route(s, r, exts, line, tline)
 	rep.Notes = notes(s, r, exts, now)
 	return rep, nil
+}
+
+// route plans one upgrade, or two when an extension needs a stop on the way: some must run
+// the same version on both sides, and not every pair of majors has one that does.
+func route(s *inspect.Snapshot, r *rules.Set, exts []installed, from, to rules.Line) Plan {
+	src, dst := version.Major(from.Line), version.Major(to.Line)
+	if _, ok := bridge(s, r, exts, s.Version, src, dst); ok {
+		return plan(s, r, exts, from, to)
+	}
+	for _, mid := range r.Postgres.Lines {
+		m := version.Major(mid.Line)
+		if m <= src || m >= dst {
+			continue
+		}
+		after, ok := bridge(s, r, exts, s.Version, src, m)
+		if !ok {
+			continue
+		}
+		if _, ok := bridge(s, r, after, mid.Latest, m, dst); !ok {
+			continue
+		}
+		p := plan(s, r, exts, from, mid)
+		// Extensions already moved in the first upgrade, and it rebuilt what needed rebuilding.
+		next := arrive(s, mid.Latest, after)
+		then := route(next, r, collect(next), mid, to)
+		p.Then = &then
+		return p
+	}
+	return plan(s, r, exts, from, to)
+}
+
+// bridge reports whether every extension that needs the same version on both sides has one,
+// and returns the extensions as they will be after that upgrade.
+func bridge(s *inspect.Snapshot, r *rules.Set, exts []installed, server string, src, dst int) ([]installed, bool) {
+	out, all := slices.Clone(exts), true
+	for i, e := range out {
+		d := r.ForExtension(e.name)
+		if d == nil || src == dst {
+			continue
+		}
+		l, shared, ok := pick(s, d, e, exts, server, src, dst)
+		if d.Bridge && d.Extension == e.name && !shared {
+			all = false
+		}
+		if ok && version.Less(e.version, l.Latest) && (d.Extension == e.name || d.Extension == "postgis") {
+			out[i].version = l.Latest
+		}
+		if d.Extension == e.name && ok && brokenOn(s, d, l.Latest, line(r, dst)) != nil { // plan says to move on at once
+			for _, n := range d.Lines {
+				if n.Supports(dst) && version.Less(l.Latest, n.Latest) {
+					if brokenOn(s, d, n.Latest, line(r, dst)) == nil {
+						out[i].version = n.Latest
+					}
+					break
+				}
+			}
+		}
+	}
+	return out, all
+}
+
+// arrive is the snapshot as it will look after the first of two upgrades.
+func arrive(s *inspect.Snapshot, v string, exts []installed) *inspect.Snapshot {
+	n := *s
+	n.Version, n.Databases = v, nil
+	for _, d := range s.Databases {
+		d.Extensions = slices.Clone(d.Extensions)
+		for i := range d.Extensions {
+			for _, e := range exts {
+				if e.name == d.Extensions[i].Name && slices.Contains(e.dbs, d.Name) {
+					d.Extensions[i].Version = e.version
+				}
+			}
+		}
+		d.Collations = slices.Clone(d.Collations)
+		for i := range d.Collations {
+			d.Collations[i].Recorded = d.Collations[i].Actual
+		}
+		n.Databases = append(n.Databases, d)
+	}
+	return &n
 }
 
 // Rank orders severities. Unrated counts as high so it is never quietly ignored.
@@ -139,12 +238,12 @@ const (
 	unconfirmed
 )
 
-// check decides whether v is affected. parts is how many version parts make a release line.
-func check(a rules.Advisory, v string, parts int) (status, string) {
+// check decides whether version v of a product is affected, and which release fixes it.
+func check(d *rules.Doc, a rules.Advisory, v string) (status, string) {
 	if a.Introduced != "" && version.Less(v, a.Introduced) {
 		return notAffected, ""
 	}
-	line := version.Line(v, parts)
+	line := d.LineOf(v)
 	for _, u := range a.Unconfirmed {
 		if u == line {
 			return unconfirmed, ""
@@ -152,7 +251,7 @@ func check(a rules.Advisory, v string, parts int) (status, string) {
 	}
 	lowest := a.Fixed[0]
 	for _, f := range a.Fixed {
-		if version.Line(f, parts) == line {
+		if d.LineOf(f) == line {
 			if version.Less(v, f) {
 				return affected, f
 			}
@@ -164,7 +263,7 @@ func check(a rules.Advisory, v string, parts int) (status, string) {
 	}
 	// No fix on this line. PostgreSQL lists every affected major, so absence means
 	// not affected. For extensions, an older line simply never got the fix.
-	if parts > 1 && version.Less(v, lowest) {
+	if d.Extension != "" && version.Less(v, lowest) {
 		return affected, lowest
 	}
 	return notAffected, ""
@@ -308,8 +407,11 @@ func probe(s *inspect.Snapshot, name string) (bool, []string) {
 	if !known(name) {
 		return true, nil // cannot check, so do not hide it
 	}
-	if name == "checksums_off" {
+	switch name {
+	case "checksums_off":
 		return !s.Checksums, nil
+	case "third_party":
+		return true, nil // the caller lists the extensions
 	}
 	out := append([]string(nil), s.Probes[name]...)
 	for _, d := range s.Databases {
@@ -343,7 +445,7 @@ func serverFindings(s *inspect.Snapshot, r *rules.Set, line rules.Line, exts []i
 		if a.Module != "" && !has(exts, a.Module) {
 			continue
 		}
-		if st, fixed := check(a, s.Version, 1); st == affected {
+		if st, fixed := check(pg, a, s.Version); st == affected {
 			src := a.Source
 			if src == "" {
 				src = "https://www.postgresql.org/support/security/" + a.ID + "/"
@@ -357,7 +459,7 @@ func serverFindings(s *inspect.Snapshot, r *rules.Set, line rules.Line, exts []i
 			Title:  fmt.Sprintf("CVEs are not evaluated for PostgreSQL %s, which is too old for the rules", line.Line),
 			Action: "Treat it as vulnerable.", Source: pg.CVEsSource})
 	}
-	return append(out, bugFindings(s, pg, "PostgreSQL", s.Version, 1)...)
+	return append(out, bugFindings(s, pg, "PostgreSQL", s.Version)...)
 }
 
 // missingRequirements reports extensions whose update files on the server need an
@@ -385,11 +487,11 @@ func missingRequirements(s *inspect.Snapshot) []Finding {
 	return out
 }
 
-func bugFindings(s *inspect.Snapshot, d *rules.Doc, product, v string, parts int) []Finding {
+func bugFindings(s *inspect.Snapshot, d *rules.Doc, product, v string) []Finding {
 	var out []Finding
 	for _, b := range d.Bugs {
-		st, fixed := check(b, v, parts)
-		if st != affected {
+		st, fixed := check(d, b, v)
+		if st != affected || !b.On(s.Version) {
 			continue
 		}
 		var objs []string
@@ -403,7 +505,7 @@ func bugFindings(s *inspect.Snapshot, d *rules.Doc, product, v string, parts int
 			b.Action += newerRules
 		}
 		out = append(out, Finding{Kind: "bug", ID: b.ID, Product: product, Severity: severity(b), Title: b.Title,
-			Installed: v, FixedIn: fixed, Action: b.Action, Objects: objs, Source: b.Source})
+			Installed: v, FixedIn: fixed, Action: b.Action, Objects: objs, Source: b.Source, server: len(b.Servers) > 0})
 	}
 	return out
 }
@@ -430,7 +532,7 @@ func extensionFindings(s *inspect.Snapshot, r *rules.Set, exts []installed) []Fi
 			}
 			f := Finding{Kind: "cve", ID: a.ID, Product: e.name, Severity: severity(a), CVSS: a.CVSS, Component: a.Component,
 				Title: a.Title, Installed: e.version, Source: a.Source}
-			switch st, fixed := check(a, e.version, 2); st {
+			switch st, fixed := check(d, a, e.version); st {
 			case affected:
 				f.FixedIn = fixed
 				out = append(out, f)
@@ -442,7 +544,7 @@ func extensionFindings(s *inspect.Snapshot, r *rules.Set, exts []installed) []Fi
 		if e.name != d.Extension {
 			continue
 		}
-		out = append(out, bugFindings(s, d, e.name, e.version, 2)...)
+		out = append(out, bugFindings(s, d, e.name, e.version)...)
 		for _, l := range d.Lines {
 			if l.Supports(major) && version.Less(e.version, l.Latest) {
 				out = append(out, Finding{Kind: "update", Product: e.name, Severity: "low", Installed: e.version, FixedIn: l.Latest,
@@ -456,7 +558,7 @@ func extensionFindings(s *inspect.Snapshot, r *rules.Set, exts []installed) []Fi
 
 // defaultTarget is the newest major that has had at least one minor release and that
 // every extension with rules supports.
-func defaultTarget(r *rules.Set, exts []installed, major int) int {
+func defaultTarget(s *inspect.Snapshot, r *rules.Set, exts []installed, major int) int {
 	for _, l := range r.Postgres.Lines {
 		m := version.Major(l.Line)
 		if m <= major {
@@ -468,7 +570,7 @@ func defaultTarget(r *rules.Set, exts []installed, major int) int {
 		ok := true
 		for _, e := range exts {
 			if d := r.ForExtension(e.name); d != nil && d.Extension == e.name {
-				if _, _, found := pick(d, e, exts, major, m); !found {
+				if _, _, found := pick(s, d, e, exts, line(r, major), major, m); !found {
 					ok = false
 				}
 			}
@@ -480,18 +582,46 @@ func defaultTarget(r *rules.Set, exts []installed, major int) int {
 	return major
 }
 
+// line is the newest minor release of a major.
+func line(r *rules.Set, major int) string {
+	l, _ := findLine(r.Postgres, strconv.Itoa(major))
+	return l.Latest
+}
+
+// brokenOn returns the advisory that makes an extension release fail on a server release.
+func brokenOn(s *inspect.Snapshot, d *rules.Doc, v, server string) *rules.Advisory {
+	for i, b := range d.Bugs {
+		if len(b.Servers) == 0 || !b.On(server) {
+			continue
+		}
+		if hit, _ := probe(s, b.Probe); b.Probe != "" && !hit {
+			continue
+		}
+		if st, _ := check(d, b, v); st == affected {
+			return &d.Bugs[i]
+		}
+	}
+	return nil
+}
+
 // pick chooses the extension release to be on when crossing from one major to another.
 // shared is true when that release runs on both, which avoids changing two things at once.
-func pick(d *rules.Doc, e installed, exts []installed, from, to int) (l rules.Line, shared, found bool) {
+func pick(s *inspect.Snapshot, d *rules.Doc, e installed, exts []installed, server string, from, to int) (l rules.Line, shared, found bool) {
 	score := func(l rules.Line) int {
 		n := 0
 		if l.Supports(from) {
-			n += 16
+			n += 64
+		}
+		if brokenOn(s, d, l.Latest, server) == nil {
+			n += 32
 		}
 		if len(tooOld(l, e)) == 0 {
+			n += 16
+		}
+		if !vulnerable(d, l.Latest) {
 			n += 8
 		}
-		if l.Line == version.Line(e.version, 2) {
+		if l.Line == d.LineOf(e.version) {
 			n += 4
 		}
 		if version.Major(l.Latest) == version.Major(e.version) {
@@ -527,11 +657,39 @@ func plan(s *inspect.Snapshot, r *rules.Set, exts []installed, from, to rules.Li
 	src, dst := version.Major(from.Line), version.Major(to.Line)
 	p := Plan{From: s.Version, Target: to.Latest}
 	var post, optional []Step
+	var packages []string
+	early := map[string]bool{}
+	for _, e := range exts { // extensions that would stop working on the newer minor release
+		d := r.ForExtension(e.name)
+		if d == nil || d.Extension != e.name || !version.Less(s.Version, from.Latest) {
+			continue
+		}
+		b := brokenOn(s, d, e.version, from.Latest)
+		if b == nil {
+			continue
+		}
+		l, _, ok := pick(s, d, e, exts, from.Latest, src, dst)
+		if !ok || !l.Supports(src) {
+			if l, _, ok = pick(s, d, e, exts, from.Latest, src, src); !ok {
+				continue
+			}
+		}
+		if brokenOn(s, d, l.Latest, from.Latest) != nil {
+			p.Blockers = append(p.Blockers, Step{Phase: "blocker", Title: fmt.Sprintf("No %s release for PostgreSQL %d works on %s", e.name, src, from.Latest),
+				Detail: b.Title + ".", Source: b.Source})
+			continue
+		}
+		early[e.name] = true
+		p.Steps = append(p.Steps, Step{Phase: "now", Title: fmt.Sprintf("Update %s %s to %s before PostgreSQL itself", e.name, e.version, l.Install()),
+			Detail: join(b.Title+".", d.How, l.Notes), Commands: update(d, l, e.dbs, true), Source: b.Source})
+	}
 
 	if version.Less(s.Version, from.Latest) {
+		p.Steps = append(p.Steps, minorSteps(s, r, exts, "before")...)
 		p.Steps = append(p.Steps, Step{Phase: "now", Title: fmt.Sprintf("Update PostgreSQL %s to %s", s.Version, from.Latest),
-			Detail: "Minor release: install the packages and restart. No dump or pg_upgrade needed.", Source: r.Postgres.LinesSource})
-		for _, f := range bugFindings(s, r.Postgres, "PostgreSQL", s.Version, 1) {
+			Detail: minorHow(s), Source: r.Postgres.LinesSource})
+		p.Steps = append(p.Steps, minorSteps(s, r, exts, "after")...)
+		for _, f := range bugFindings(s, r.Postgres, "PostgreSQL", s.Version) {
 			p.Steps = append(p.Steps, Step{Phase: "now", Title: "Then: " + f.Title, Detail: f.Action, Objects: f.Objects, Source: f.Source})
 		}
 	}
@@ -549,19 +707,27 @@ func plan(s *inspect.Snapshot, r *rules.Set, exts []installed, from, to rules.Li
 		if d.Extension != e.name {
 			continue
 		}
-		l, shared, ok := pick(d, e, exts, src, dst)
+		l, shared, ok := pick(s, d, e, exts, from.Latest, src, dst)
+		if ok && !shared && d.Bridge && dst > src {
+			p.Blockers = append(p.Blockers, Step{Phase: "blocker", Title: fmt.Sprintf("No %s release runs on both PostgreSQL %d and %d", e.name, src, dst),
+				Detail: "It must be the same version on both sides of pg_upgrade, and no major in between solves it. Move the data with a dump or logical replication instead.", Source: d.LinesSource})
+			continue
+		}
 		if !ok {
 			p.Blockers = append(p.Blockers, Step{Phase: "blocker", Title: fmt.Sprintf("No known %s release works for PostgreSQL %d here", e.name, dst),
 				Source: d.LinesSource})
 			continue
 		}
-		if version.Less(e.version, l.Latest) {
+		if dst > src {
+			packages = append(packages, e.name+" "+newest(e.version, l))
+		}
+		if version.Less(e.version, l.Latest) && !early[e.name] {
 			for _, lib := range tooOld(l, e) {
 				p.Steps = append(p.Steps, Step{Phase: phase(shared, src == dst), Title: fmt.Sprintf("Upgrade %s from %s to %s or newer", strings.ToUpper(lib), number(e.libs[lib]), l.Libs[lib]),
 					Detail: fmt.Sprintf("%s %s needs it. This is a system library, so it usually means newer OS packages or a newer OS.", e.name, l.Latest), Source: d.LinesSource})
 			}
-			st := Step{Phase: "before", Title: fmt.Sprintf("Update %s %s to %s", e.name, e.version, l.Latest), Detail: l.Notes,
-				Commands: update(d, l, e.dbs), Source: d.LinesSource}
+			st := Step{Phase: "before", Title: fmt.Sprintf("Update %s %s to %s", e.name, e.version, l.Install()), Detail: join(d.How, l.Notes),
+				Commands: update(d, l, e.dbs, shared), Source: d.LinesSource}
 			if u := unknownLibs(l, e); len(u) > 0 {
 				st.Detail = strings.TrimSpace(st.Detail + " Needs " + strings.Join(u, ", ") + ", which pghop could not read from this server.")
 			}
@@ -579,7 +745,10 @@ func plan(s *inspect.Snapshot, r *rules.Set, exts []installed, from, to rules.Li
 				}
 				p.Steps = append(p.Steps, st)
 			}
-			for _, f := range bugFindings(s, d, e.name, e.version, 2) {
+			for _, f := range bugFindings(s, d, e.name, e.version) {
+				if f.server { // over once the update is in
+					continue
+				}
 				p.Steps = append(p.Steps, Step{Phase: st.Phase, Title: "Then: " + f.Title, Detail: f.Action, Objects: f.Objects, Source: f.Source})
 			}
 		}
@@ -594,8 +763,27 @@ func plan(s *inspect.Snapshot, r *rules.Set, exts []installed, from, to rules.Li
 			if x := drops(n, exts); x != "" {
 				detail += fmt.Sprintf(" You use %s, so sort that out first.", x)
 			}
-			optional = append(optional, Step{Phase: "later", Title: fmt.Sprintf("Consider %s %s, separately from this upgrade", e.name, n.Latest),
-				Detail: strings.TrimSpace(detail), Source: d.LinesSource})
+			st := Step{Phase: "later", Title: fmt.Sprintf("Consider %s %s, separately from this upgrade", e.name, n.Install()),
+				Detail: strings.TrimSpace(detail), Source: d.LinesSource}
+			if b := brokenOn(s, d, l.Latest, to.Latest); b != nil && dst > src && brokenOn(s, d, n.Latest, to.Latest) == nil {
+				st.Phase, st.Title = "after", fmt.Sprintf("Then update %s to %s right away", e.name, n.Install())
+				st.Detail, st.Commands = join(b.Title+".", d.How, detail), update(d, n, e.dbs, true)
+			} else if ids := fixes(d, l.Latest, n.Latest); len(ids) > 0 {
+				st.Title = fmt.Sprintf("Then update %s to %s, which fixes %d more CVEs", e.name, n.Install(), len(ids))
+				st.Detail, st.Objects = join(d.How, detail), ids
+				if n.Supports(src) && dst == src {
+					st.Phase = "now"
+				} else if dst > src {
+					st.Phase = "after"
+				}
+			}
+			if st.Phase == "later" {
+				optional = append(optional, st)
+			} else if st.Phase == "after" {
+				post = append(post, st)
+			} else {
+				p.Steps = append(p.Steps, st)
+			}
 			break
 		}
 	}
@@ -646,6 +834,11 @@ func plan(s *inspect.Snapshot, r *rules.Set, exts []installed, from, to rules.Li
 		}
 	}
 
+	blockers, before, review := catalogSteps(s, r, src, dst)
+	p.Blockers = append(p.Blockers, blockers...)
+	p.Steps = append(p.Steps, before...)
+	p.Review = append(p.Review, review...)
+
 	if n := collationIndexes(s); n > 0 {
 		p.Steps = append(p.Steps, Step{Phase: "before", Title: "Keep the same glibc and ICU versions on the new server, or plan to rebuild text indexes",
 			Detail: fmt.Sprintf("%d indexes sort text with these libraries. If a version changes, rebuild them before the application reconnects. Run pghop check again after the upgrade to compare versions.", n),
@@ -657,8 +850,8 @@ func plan(s *inspect.Snapshot, r *rules.Set, exts []installed, from, to rules.Li
 			Detail: "Rehearse on a restored snapshot. Check that the provider offers this version and these extension versions; pghop does not know its catalog."})
 	} else {
 		p.Steps = append(p.Steps,
-			Step{Phase: "upgrade", Title: fmt.Sprintf("Install PostgreSQL %s alongside, with the same extensions built for %d", to.Latest, dst),
-				Detail: "Do not run CREATE EXTENSION in the new cluster. Copy over shared_preload_libraries and other settings.", Source: docs},
+			Step{Phase: "upgrade", Title: fmt.Sprintf("Install PostgreSQL %s alongside, with the same extensions built for it", to.Latest),
+				Detail: join("Do not run CREATE EXTENSION in the new cluster.", preload(s), "Copy your other settings too."), Objects: packages, Source: docs},
 			Step{Phase: "upgrade", Title: "Take a tested backup, then run the checks", Commands: []string{"pg_upgrade --check ..."}, Source: docs},
 			Step{Phase: "upgrade", Title: "Stop the old cluster and run pg_upgrade", Commands: []string{"pg_upgrade ..."},
 				Detail: "With --link or --swap you cannot simply go back to the old cluster.", Source: docs})
@@ -671,6 +864,142 @@ func plan(s *inspect.Snapshot, r *rules.Set, exts []installed, from, to rules.Li
 		Detail: "Run the update script that pg_upgrade generates, if it reports one.", Source: docs})
 	p.Steps = append(append(p.Steps, post...), optional...)
 	return p
+}
+
+func newest(have string, l rules.Line) string {
+	if version.Less(l.Latest, have) {
+		return have
+	}
+	return l.Install()
+}
+
+func join(parts ...string) string {
+	var out []string
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return strings.Join(out, " ")
+}
+
+func preload(s *inspect.Snapshot) string {
+	if len(s.Preload) == 0 {
+		return ""
+	}
+	return "Set shared_preload_libraries to the same list (" + strings.Join(s.Preload, ", ") + "); the server does not start if one is missing."
+}
+
+func minorHow(s *inspect.Snapshot) string {
+	if s.Managed != "" {
+		return "Minor release: apply it through " + s.Managed + ". Check that automatic minor upgrades cannot run before the steps above."
+	}
+	if len(s.Probes["standbys"])+len(s.Probes["patroni"]) > 0 {
+		return "Minor release: no dump or pg_upgrade needed. Update and restart the standbys first, then switch over and update the old primary."
+	}
+	return "Minor release: install the packages and restart. No dump or pg_upgrade needed."
+}
+
+// minorSteps are the extra steps of the minor releases between here and the newest one.
+func minorSteps(s *inspect.Snapshot, r *rules.Set, exts []installed, level string) []Step {
+	var out []Step
+	for _, c := range r.Postgres.MinorChanges {
+		if c.Level != level {
+			continue
+		}
+		if st, _ := check(r.Postgres, rules.Advisory{Fixed: c.Fixed}, s.Version); st != affected {
+			continue
+		}
+		var objs []string
+		if len(c.Settings) > 0 {
+			if objs = both(c.Settings, s.Settings); len(objs) == 0 {
+				continue
+			}
+		}
+		if c.Probe != "" {
+			var hit bool
+			if hit, objs = probe(s, c.Probe); !hit {
+				continue
+			}
+		}
+		if c.Probe == "third_party" {
+			for _, e := range exts {
+				if !r.Bundled(e.name) {
+					objs = append(objs, e.name)
+				}
+			}
+			for _, l := range s.Preload {
+				if !r.Bundled(l) && !slices.Contains(objs, l) {
+					objs = append(objs, l)
+				}
+			}
+			if len(objs) == 0 {
+				continue
+			}
+		}
+		if !known(c.Probe) {
+			c.Action += newerRules
+		}
+		out = append(out, Step{Phase: "now", Title: c.Title, Detail: c.Action, Objects: objs, Source: c.Source})
+	}
+	return out
+}
+
+func vulnerable(d *rules.Doc, v string) bool {
+	return slices.ContainsFunc(d.CVEs, func(a rules.Advisory) bool { st, _ := check(d, a, v); return st == affected })
+}
+
+// fixes lists the CVEs that are open in one release and closed in another.
+func fixes(d *rules.Doc, from, to string) []string {
+	var out []string
+	for _, a := range d.CVEs {
+		x, _ := check(d, a, from)
+		y, _ := check(d, a, to)
+		if x == affected && y == notAffected {
+			out = append(out, a.ID)
+		}
+	}
+	return out
+}
+
+// catalogSteps finds the user's views and functions that name system objects which an
+// upgrade removes or reshapes.
+func catalogSteps(s *inspect.Snapshot, r *rules.Set, src, dst int) (blockers, before, review []Step) {
+	for _, c := range r.Postgres.Catalog {
+		if c.Major <= src || c.Major > dst {
+			continue
+		}
+		var gone, body, changed []string
+		for _, d := range s.Databases {
+			for _, u := range d.Catalog {
+				if hit := both(c.Gone, u.Names); len(hit) > 0 {
+					o := fmt.Sprintf("%s: %s uses %s", d.Name, u.Name, strings.Join(hit, ", "))
+					if u.Kind == "function" {
+						body = append(body, o)
+					} else {
+						gone = append(gone, o)
+					}
+				}
+				if hit := both(c.Changed, u.Names); len(hit) > 0 {
+					changed = append(changed, fmt.Sprintf("%s: %s uses %s", d.Name, u.Name, strings.Join(hit, ", ")))
+				}
+			}
+		}
+		src := fmt.Sprintf("https://www.postgresql.org/docs/release/%d.0/", c.Major)
+		if len(gone) > 0 {
+			blockers = append(blockers, Step{Phase: "blocker", Title: fmt.Sprintf("These views use system columns or functions that PostgreSQL %d removed", c.Major),
+				Detail: "pg_upgrade --check does not look for this, and the upgrade then fails halfway when it recreates them. Save their definitions, drop them, and create corrected ones afterwards.", Objects: gone, Source: src})
+		}
+		if len(body) > 0 {
+			before = append(before, Step{Phase: "before", Title: fmt.Sprintf("Correct functions that use system columns or functions PostgreSQL %d removed", c.Major),
+				Detail: "The upgrade succeeds, but these fail when they are called. Monitoring often depends on them.", Objects: body, Source: src})
+		}
+		if len(changed) > 0 {
+			review = append(review, Step{Phase: "review", Title: fmt.Sprintf("System functions that return different columns from PostgreSQL %d", c.Major),
+				Detail: "A view that joins one of these can become ambiguous and stop pg_upgrade. Test on a copy, or drop the views first and create them again afterwards.", Objects: changed, Source: src})
+		}
+	}
+	return blockers, before, review
 }
 
 // phase is when an extension change happens.
@@ -690,12 +1019,18 @@ func number(v string) string {
 	return n
 }
 
-func update(d *rules.Doc, l rules.Line, dbs []string) []string {
-	out := []string{fmt.Sprintf("-- install the %s %s package first, then in: %s", d.Product, l.Latest, strings.Join(dbs, ", "))}
-	if d.Extension == "postgis" { // updates the whole PostGIS family in one go
+// update returns the SQL to change versions. sameMajor is false when the new version only
+// exists for the new PostgreSQL major.
+func update(d *rules.Doc, l rules.Line, dbs []string, sameMajor bool) []string {
+	out := []string{fmt.Sprintf("-- install the %s %s package first, then in: %s", d.Product, l.Install(), strings.Join(dbs, ", "))}
+	name := pq.QuoteIdentifier(d.Extension)
+	switch {
+	case d.Extension == "postgis": // updates the whole PostGIS family in one go
 		return append(out, "SELECT postgis_extensions_upgrade();")
+	case d.Update == "recreate" || (d.Update == "recreate_major" && !sameMajor):
+		return append(out, "DROP EXTENSION "+name+";", "CREATE EXTENSION "+name+";")
 	}
-	return append(out, fmt.Sprintf("ALTER EXTENSION %s UPDATE TO '%s';", pq.QuoteIdentifier(d.Extension), l.Latest))
+	return append(out, fmt.Sprintf("ALTER EXTENSION %s UPDATE TO '%s';", name, l.Latest))
 }
 
 func notes(s *inspect.Snapshot, r *rules.Set, exts []installed, now time.Time) []string {
@@ -713,6 +1048,15 @@ func notes(s *inspect.Snapshot, r *rules.Set, exts []installed, now time.Time) [
 		}
 	}
 	out = append(out, collationNotes(s)...)
+	if s.Standby {
+		out = append(out, "WARNING: this is a standby. Scan the primary as well: only it knows the other standbys, slots and Patroni members.")
+	}
+	if s.Limited {
+		out = append(out, "WARNING: this role is not a member of pg_monitor, so standbys, Patroni, backup tools and restricted settings may be missing. Run GRANT pg_monitor TO it for a full check.")
+	}
+	for _, x := range s.Unchecked {
+		out = append(out, "WARNING: this check failed and its result is missing: "+x)
+	}
 	for _, x := range s.Skipped {
 		out = append(out, "WARNING: skipped database "+x)
 	}

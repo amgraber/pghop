@@ -13,7 +13,7 @@ import (
 )
 
 func TestEveryProbeIsImplemented(t *testing.T) {
-	derived := []string{"checksums_off", "text_index_non_libc"} // worked out from other fields
+	derived := []string{"checksums_off", "text_index_non_libc", "third_party"} // worked out from other fields
 	for p := range rules.Probes {
 		_, a := indexProbes[p]
 		_, c := objectProbes[p]
@@ -28,10 +28,10 @@ func TestWithSettings(t *testing.T) {
 	for _, c := range []struct{ dsn, db, want string }{
 		{"postgres://u:p%40ss@h/a?sslmode=disable", "b c", "postgres://u:p%40ss@h/b%20c?"},
 		{"host=h dbname=a", `it's \ odd`, `dbname='it\'s \\ odd'`},
-		{"", "", "default_transaction_read_only=on"},
+		{"", "", "application_name=pghop"},
 	} {
 		got, err := withSettings(c.dsn, c.db)
-		if err != nil || !strings.Contains(got, c.want) || !strings.Contains(got, "default_transaction_read_only=on") {
+		if err != nil || !strings.Contains(got, c.want) {
 			t.Errorf("got %q %v", got, err)
 		}
 	}
@@ -95,7 +95,13 @@ CREATE INDEX "Odd Idx" ON t (lower(email));
 CREATE INDEX code_i ON t (code); CREATE INDEX hash_i ON t USING hash (email); CREATE INDEX pat_i ON t (email text_pattern_ops);
 CREATE INDEX b_i ON t (b); CREATE INDEX n_i ON t (n); CREATE INDEX i_i ON t (i); CREATE INDEX brin_i ON t USING brin (id);
 CREATE INDEX ip_i ON t USING gist (ip gist_inet_ops); CREATE INDEX f_i ON t USING gist (f gist_float8_ops);
-CREATE INDEX tr_i ON t USING gist (email gist_trgm_ops); CREATE INDEX tags_i ON t USING gin (tags);`)
+CREATE INDEX tr_i ON t USING gist (email gist_trgm_ops); CREATE INDEX tags_i ON t USING gin (tags);
+CREATE VIEW v_stat AS SELECT pid, state FROM pg_stat_activity;
+CREATE FUNCTION f_stat() RETURNS bigint LANGUAGE sql AS 'SELECT count(*) FROM pg_database';
+CREATE VIEW v_plain AS SELECT id AS pg_id FROM t;
+-- A function planted by the database owner must not run in place of the real one.
+CREATE FUNCTION public.format(text, name, name) RETURNS text LANGUAGE sql AS $$SELECT 'planted'$$;
+ALTER DATABASE pghop_it SET search_path = public, pg_catalog;`)
 	_ = db.Close()
 
 	s, err := Cluster(ctx, dsn)
@@ -120,11 +126,27 @@ CREATE INDEX tr_i ON t USING gist (email gist_trgm_ops); CREATE INDEX tags_i ON 
 		"btree_bpchar": "[public.b_i]", "btree_interval": "[public.i_i]", "brin": "[public.brin_i]",
 		"btree_gist_inet": "[public.ip_i]", "btree_gist_float": "[public.f_i]", "gist_trgm": "[public.tr_i]",
 		"gin": "[public.tags_i]", "gist": "[public.f_i public.ip_i public.tr_i]",
-		"reg_columns": "[public.t.p]", "aclitem_columns": "[]",
+		"reg_columns": "[public.t.p]", "aclitem_columns": "[]", "trgm_index": "[public.tr_i]", "invalid_indexes": "[]", "many_objects": "[]",
 	} {
 		if got := fmt.Sprint(d.Probes[p]); got != want {
 			t.Errorf("%s: got %s, want %s", p, got, want)
 		}
+	}
+	if len(s.Unchecked) > 0 || s.Limited || s.Standby || s.Taken == "" {
+		t.Errorf("unexpected: %v limited=%v standby=%v taken=%q", s.Unchecked, s.Limited, s.Standby, s.Taken)
+	}
+	uses := map[string]CatalogUse{}
+	for _, u := range d.Catalog {
+		uses[u.Name] = u
+	}
+	if u := uses["public.v_stat"]; u.Kind != "view" || !slices.Contains(u.Names, "pg_stat_activity") || !slices.Contains(u.Names, "pg_stat_activity.state") {
+		t.Errorf("v_stat: %+v", u)
+	}
+	if u := uses["public.f_stat()"]; u.Kind != "function" || !slices.Contains(u.Names, "pg_database") {
+		t.Errorf("f_stat: %+v", u)
+	}
+	if u, ok := uses["public.v_plain"]; ok {
+		t.Errorf("a view that uses no system catalog was listed: %+v", u)
 	}
 	for _, e := range d.Extensions {
 		if e.Name == "earthdistance" && fmt.Sprint(e.Requires) != "[cube]" {
@@ -142,18 +164,46 @@ CREATE INDEX tr_i ON t USING gist (email gist_trgm_ops); CREATE INDEX tags_i ON 
 	}
 }
 
-func TestReadOnly(t *testing.T) {
+func testConn(t *testing.T) *conn {
+	t.Helper()
 	dsn := os.Getenv("PGHOP_TEST_DSN")
 	if dsn == "" {
 		t.Skip("PGHOP_TEST_DSN is not set")
 	}
-	db, err := open(dsn, "")
+	c, err := connect(context.Background(), dsn, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-	if _, err := db.ExecContext(context.Background(), `CREATE TABLE pghop_must_fail (x int)`); err == nil || !strings.Contains(err.Error(), "read-only") {
+	t.Cleanup(c.close)
+	return c
+}
+
+func TestReadOnly(t *testing.T) {
+	c := testConn(t)
+	if _, err := c.ExecContext(context.Background(), `CREATE TABLE pghop_must_fail (x int)`); err == nil || !strings.Contains(err.Error(), "read-only") {
 		t.Errorf("got %v", err)
+	}
+}
+
+// One refused check must cost only itself, whichever position it is in.
+func TestBatchIsolatesFailures(t *testing.T) {
+	ctx, c := context.Background(), testConn(t)
+	for bad := 0; bad < 3; bad++ {
+		var got []string
+		qs := make([]query, 3)
+		for i := range qs {
+			qs[i] = query{fmt.Sprint("q", i), fmt.Sprintf("SELECT 'r%d'", i), func(r *sql.Rows) error { return scanStr(r, &got) }}
+		}
+		qs[bad].sql = "SELECT (1 / (random() * 0)::int)::text"
+		failed := c.batch(ctx, qs)
+		if len(failed) != 1 || !strings.HasPrefix(failed[0], qs[bad].name+":") || len(got) != 2 {
+			t.Errorf("bad query %d: failed %v, got %v", bad, failed, got)
+		}
+	}
+	out := map[string][]string{}
+	failed := c.probes(ctx, map[string]string{"good": "SELECT 'x'", "bad": "SELECT nope FROM pg_class", "good2": "SELECT 'y'"}, out)
+	if len(failed) != 1 || !strings.HasPrefix(failed[0], "bad:") || fmt.Sprint(out) != "map[good:[x] good2:[y]]" {
+		t.Errorf("failed %v, got %v", failed, out)
 	}
 }
 
@@ -163,5 +213,5 @@ func mustDSN(t *testing.T, dsn, db string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return strings.ReplaceAll(s, "default_transaction_read_only=on", "default_transaction_read_only=off")
+	return s
 }

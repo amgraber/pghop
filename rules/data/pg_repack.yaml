@@ -1,0 +1,11 @@
+product: "pg_repack"
+extension: "pg_repack"
+update: "recreate"
+how: "The pg_repack program must have the same version as the extension. No repack may be running."
+as_of: "2026-12-23"
+coverage: "Releases and PostgreSQL support only. No CVE record was found for pg_repack itself."
+
+lines:
+  - {line: "1.5", latest: "1.5.3", pg: [12, 18]}
+lines_source: "https://github.com/reorg/pg_repack/blob/ver_1.5.3/doc/pg_repack.rst"
+

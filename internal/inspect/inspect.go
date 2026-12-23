@@ -4,10 +4,13 @@ package inspect
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/lib/pq"
 )
@@ -30,6 +33,12 @@ type Snapshot struct {
 	Probes    map[string][]string `json:"probes,omitempty"`
 	Databases []Database          `json:"databases"`
 	Skipped   []string            `json:"skipped,omitempty"` // databases that could not be read
+	// Unchecked lists single checks that failed. The rest of the scan is still valid.
+	Unchecked []string `json:"unchecked,omitempty"`
+	Taken     string   `json:"taken,omitempty"`   // when the scan ran, RFC 3339
+	Standby   bool     `json:"standby,omitempty"` // scanned a standby, which cannot see its siblings
+	Limited   bool     `json:"limited,omitempty"` // the role lacks pg_monitor, so some views were partly empty
+	Preload   []string `json:"preload,omitempty"` // shared_preload_libraries
 }
 
 // Database holds one database's extensions and probe hits.
@@ -39,6 +48,15 @@ type Database struct {
 	Extensions []Extension         `json:"extensions"`
 	Collations []Collation         `json:"collations,omitempty"`
 	Probes     map[string][]string `json:"probes,omitempty"` // probe name to index names
+	// Catalog lists the user's views and functions that read system catalogs.
+	Catalog []CatalogUse `json:"catalog,omitempty"`
+}
+
+// CatalogUse is a user view or function with the system names its text contains.
+type CatalogUse struct {
+	Kind  string   `json:"kind"` // view, atomic (a function PostgreSQL stores parsed) or function
+	Name  string   `json:"name"`
+	Names []string `json:"names"`
 }
 
 // Collation is a text sort order that comes from glibc or ICU, with the indexes using it.
@@ -82,6 +100,8 @@ var indexProbes = map[string]string{
 	"btree_interval":      `am.amname = 'btree' AND a.atttypid = 'interval'::regtype`,
 	"btree_gist_float":    `am.amname = 'gist' AND o.opcname IN ('gist_float4_ops', 'gist_float8_ops')`,
 	"ltree_index":         `o.opcname ~ 'ltree'`,
+	"trgm_index":          `o.opcname IN ('gin_trgm_ops', 'gist_trgm_ops')`,
+	"invalid_indexes":     `NOT i.indisvalid AND c.relkind = 'i'`,
 }
 
 // An object probe is a query that returns one name per row.
@@ -94,7 +114,60 @@ var objectProbes = map[string]string{
 		JOIN pg_attribute ap ON ap.attrelid = i.inhparent AND ap.attname = ac.attname
 		JOIN pg_class c ON c.oid = ac.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
 		WHERE ap.attnum > 0 AND ap.attnotnull AND NOT ac.attnotnull AND NOT ac.attisdropped`,
+	"partition_no_inherit": `SELECT conrelid::regclass || '.' || conname FROM pg_constraint
+		WHERE contype = 'n' AND connoinherit AND conrelid IN (SELECT oid FROM pg_class WHERE relkind = 'p')`,
+	"encoding_conversions": `SELECT format('%I.%I', n.nspname, c.conname) FROM pg_conversion c
+		JOIN pg_namespace n ON n.oid = c.connamespace WHERE c.oid >= 16384`,
+	"postfix_operators": `SELECT oid::regoperator::text FROM pg_operator WHERE oid >= 16384 AND oprright = 0 AND oprleft <> 0`,
+	"old_polymorphics": `SELECT a.aggfnoid::regprocedure::text FROM pg_aggregate a JOIN pg_proc f ON f.oid IN (a.aggtransfn, a.aggfinalfn)
+		WHERE a.aggfnoid >= 16384 AND a.aggtranstype IN ('anyarray'::regtype, 'anyelement'::regtype) AND ` + polymorphic + `
+		UNION SELECT o.oid::regoperator::text FROM pg_operator o JOIN pg_proc f ON f.oid = o.oprcode
+		WHERE o.oid >= 16384 AND o.oprleft IN ('anyarray'::regtype, 'anyelement'::regtype) AND ` + polymorphic,
+	"postgis_topology": `SELECT 'version ' || extversion FROM pg_extension WHERE extname = 'postgis_topology'`,
+	"many_objects":     `SELECT count(*) || ' tables, indexes and other relations' FROM pg_class HAVING count(*) > 50000`,
+	"large_objects": `SELECT CASE count(*) WHEN 1000000 THEN 'at least ' ELSE '' END || count(*) || ' large objects'
+		FROM (SELECT FROM pg_largeobject_metadata LIMIT 1000000) x HAVING count(*) > 10000`,
+	"subscriptions_not_ready": `SELECT srrelid::regclass::text FROM pg_subscription_rel WHERE srsubstate NOT IN ('i', 'r')`,
+	// ALTER EXTENSION UPDATE cannot replace a view that other views select from.
+	"extension_views": `SELECT DISTINCT format('%I.%I on %s', n.nspname, v.relname, b.relname)
+		FROM pg_depend d JOIN pg_rewrite r ON d.classid = 'pg_rewrite'::regclass AND r.oid = d.objid
+		JOIN pg_class v ON v.oid = r.ev_class AND v.relkind IN ('v', 'm') JOIN pg_namespace n ON n.oid = v.relnamespace
+		JOIN pg_class b ON d.refclassid = 'pg_class'::regclass AND b.oid = d.refobjid AND b.oid <> v.oid AND b.relkind = 'v'
+		WHERE EXISTS (SELECT FROM pg_depend x WHERE x.classid = 'pg_class'::regclass AND x.objid = b.oid AND x.deptype = 'e')
+		AND NOT EXISTS (SELECT FROM pg_depend x WHERE x.classid = 'pg_class'::regclass AND x.objid = v.oid AND x.deptype = 'e')`,
 }
+
+// polymorphic matches functions whose argument types changed in PostgreSQL 14.
+const polymorphic = `f.pronamespace = 'pg_catalog'::regnamespace AND f.proname IN ('array_append', 'array_cat', 'array_prepend',
+	'array_remove', 'array_replace', 'array_position', 'array_positions', 'width_bucket')
+	AND f.proargtypes::oid[] && ARRAY['anyarray'::regtype, 'anyelement'::regtype]::oid[]`
+
+// catalogUse finds views and functions whose text names system relations, their columns or
+// system functions. %s is how to read a function body that is stored parsed.
+const catalogUse = `
+WITH src AS (
+	SELECT 'view' AS kind, format('%%I.%%I', n.nspname, c.relname) AS name, pg_get_viewdef(c.oid) AS txt
+	FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+	WHERE c.relkind IN ('v', 'm') AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname !~ '^pg_(toast_)?temp_'
+	AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')
+	UNION ALL
+	SELECT CASE WHEN f.body IS NULL THEN 'function' ELSE 'atomic' END, p.oid::regprocedure::text, coalesce(f.body, p.prosrc)
+	FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace JOIN pg_language l ON l.oid = p.prolang
+	CROSS JOIN LATERAL (SELECT %s) f(body)
+	WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND l.lanname NOT IN ('c', 'internal')
+	AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+), word AS (
+	SELECT DISTINCT kind, name, m[1] AS w FROM src, regexp_matches(txt, '[a-z_][a-z0-9_]*', 'g') m WHERE txt LIKE '%%pg\_%%'
+), rel AS (
+	SELECT oid, relname::text AS w FROM pg_class WHERE relnamespace = 'pg_catalog'::regnamespace AND relkind IN ('r', 'v')
+), known AS (
+	SELECT w.kind, w.name, w.w FROM word w JOIN rel USING (w)
+	UNION SELECT w.kind, w.name, w.w || '()' FROM word w
+		JOIN (SELECT DISTINCT proname::text AS w FROM pg_proc WHERE pronamespace = 'pg_catalog'::regnamespace AND proname LIKE 'pg\_%%') f USING (w)
+	UNION SELECT w.kind, w.name, r.w || '.' || w.w FROM word w JOIN word x USING (kind, name) JOIN rel r ON r.w = x.w
+		JOIN pg_attribute a ON a.attrelid = r.oid AND a.attnum > 0 AND a.attname = w.w
+)
+SELECT kind, name, array_agg(w ORDER BY w) FROM known GROUP BY 1, 2 ORDER BY 1, 2`
 
 // indexQuery runs every index probe in one pass over the catalog.
 func indexQuery() string {
@@ -126,23 +199,6 @@ func union(queries map[string]string) string {
 	return strings.Join(parts, "\nUNION ALL\n") + "\nORDER BY 1, 2"
 }
 
-// runProbes reads (probe, object) rows into out.
-func runProbes(ctx context.Context, db *sql.DB, q string, out map[string][]string) error {
-	rows, err := db.QueryContext(ctx, q)
-	if err != nil {
-		return fmt.Errorf("probes: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var name, object string
-		if err := rows.Scan(&name, &object); err != nil {
-			return err
-		}
-		out[name] = append(out[name], object)
-	}
-	return rows.Err()
-}
-
 // settings lists what the config files, the command line or ALTER DATABASE/ROLE changed.
 const settings = `
 SELECT CASE WHEN name = 'standard_conforming_strings' AND setting = 'off' THEN name || '=off' ELSE name END
@@ -155,12 +211,30 @@ ORDER BY 1`
 var clusterProbes = map[string]string{
 	"prepared_xacts":   `SELECT gid || ' in ' || database FROM pg_prepared_xacts`,
 	"closed_databases": `SELECT datname::text FROM pg_database WHERE NOT datallowconn AND datname <> 'template0'`,
-	"logical_slots":    `SELECT slot_name::text FROM pg_replication_slots WHERE slot_type = 'logical' AND NOT temporary`,
+	"logical_slots":    `SELECT slot_name || ' (' || plugin || ')' FROM pg_replication_slots WHERE slot_type = 'logical' AND NOT temporary`,
 	"standbys": `SELECT coalesce(nullif(r.application_name, ''), 'unnamed') FROM pg_stat_replication r
 		WHERE NOT EXISTS (SELECT FROM pg_replication_slots s WHERE s.active_pid = r.pid AND s.slot_type = 'logical')
 		AND r.application_name <> 'pg_basebackup'`,
 	"newline_names": `SELECT quote_literal(n) FROM (SELECT datname::text FROM pg_database UNION SELECT rolname::text FROM pg_roles
 		UNION SELECT spcname::text FROM pg_tablespace) x(n) WHERE n ~ '[\r\n]'`,
+	"slots_lost":     `SELECT slot_name::text FROM pg_replication_slots s WHERE slot_type = 'logical' AND to_jsonb(s)->>'wal_status' = 'lost'`,
+	"physical_slots": `SELECT slot_name::text FROM pg_replication_slots WHERE slot_type = 'physical' AND NOT temporary`,
+	"subscriptions":  `SELECT s.subname || ' in ' || d.datname FROM pg_subscription s JOIN pg_database d ON d.oid = s.subdbid`,
+	"subscriptions_no_origin": `SELECT s.subname || ' in ' || d.datname FROM pg_subscription s JOIN pg_database d ON d.oid = s.subdbid
+		WHERE NOT EXISTS (SELECT FROM pg_replication_origin o WHERE o.roname = 'pg_' || s.oid)`,
+	"origins":          `SELECT roname::text FROM pg_replication_origin WHERE roname !~ '^pg_[0-9]+(_[0-9]+)?(_sync_[0-9]+_[0-9]+)?$'`,
+	"patroni":          `SELECT DISTINCT application_name FROM pg_stat_activity WHERE application_name ~* '^patroni'`,
+	"cloudnativepg":    `SELECT 'archive_command uses /controller/manager' FROM pg_settings WHERE name = 'archive_command' AND setting LIKE '/controller/manager%'`,
+	"pgbackrest":       `SELECT 'archive_command uses pgBackRest' FROM pg_settings WHERE name = 'archive_command' AND setting ~ 'pgbackrest'`,
+	"wal_archiving":    `SELECT 'archive_mode is ' || setting FROM pg_settings WHERE name = 'archive_mode' AND setting <> 'off'`,
+	"broken_databases": `SELECT datname::text FROM pg_database WHERE datconnlimit = -2`,
+	"tablespaces":      `SELECT spcname::text FROM pg_tablespace WHERE spcname NOT IN ('pg_default', 'pg_global')`,
+	"pg_partman_bgw":   `SELECT 'pg_partman_bgw is preloaded' FROM pg_settings WHERE name = 'shared_preload_libraries' AND setting LIKE '%pg_partman_bgw%'`,
+	"install_user":     `SELECT rolname::text FROM pg_roles WHERE oid = 10 AND rolname <> 'postgres'`,
+	"build_sizes": `SELECT name || ' = ' || setting FROM pg_settings WHERE (name = 'block_size' AND setting <> '8192')
+		OR (name = 'wal_block_size' AND setting <> '8192') OR (name = 'wal_segment_size' AND setting <> '16777216')`,
+	"mule_databases": `SELECT datname::text FROM pg_database WHERE pg_encoding_to_char(encoding) = 'MULE_INTERNAL'`,
+	"alter_system":   `SELECT name FROM pg_settings WHERE sourcefile LIKE '%postgresql.auto.conf'`,
 }
 
 // typeColumns finds stored columns of a type, also through domains, arrays, ranges and
@@ -185,21 +259,43 @@ WHERE NOT a.attisdropped AND a.atttypid IN (SELECT oid FROM oids) AND c.relkind 
 AND n.nspname !~ '^pg_(toast_)?temp_' AND n.nspname NOT IN ('pg_catalog', 'information_schema')`
 }
 
-// parallel is how many databases are read at once.
+// parallel is how many databases of one cluster are read at once.
 const parallel = 4
+
+// forks are databases that speak PostgreSQL's protocol but have their own releases and
+// fixes, so comparing them with PostgreSQL's would be wrong.
+var forks = []string{"CockroachDB", "Redshift", "Greenplum", "YB-", "Materialize", "EnterpriseDB Advanced Server", "openGauss", "GaussDB"}
+
+const about = `SELECT current_setting('server_version_num')::int, version(), current_setting('data_checksums') = 'on',
+	pg_is_in_recovery(), NOT pg_has_role('pg_monitor', 'MEMBER'),
+	coalesce((SELECT CASE
+		WHEN name ~ '^(alloydb|google_columnar_engine)' THEN 'Google AlloyDB'
+		WHEN name LIKE 'neon.%' THEN 'Neon'
+		WHEN name LIKE 'supautils.%' THEN 'Supabase'
+		WHEN name LIKE 'rds.%' THEN CASE WHEN EXISTS (SELECT FROM pg_proc WHERE proname = 'aurora_version') THEN 'Amazon Aurora' ELSE 'Amazon RDS' END
+		WHEN name LIKE 'cloudsql.%' THEN 'Google Cloud SQL'
+		WHEN name LIKE 'azure.%' THEN 'Azure Database' END AS m
+		FROM pg_settings WHERE name ~ '^(alloydb|google_columnar_engine|neon|supautils|rds|cloudsql|azure)\.' ORDER BY m LIMIT 1), ''),
+	ARRAY(SELECT btrim(x, ' "') FROM pg_settings, unnest(string_to_array(setting, ',')) x WHERE name = 'shared_preload_libraries' AND btrim(x, ' "') <> '')`
 
 // Cluster inspects every connectable database reachable with the given DSN.
 func Cluster(ctx context.Context, dsn string) (*Snapshot, error) {
-	db, err := open(dsn, "")
+	c, err := connect(ctx, dsn, "")
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
+	defer c.close()
 	var num int
-	var checksums string
-	s := &Snapshot{Format: Format}
-	err = db.QueryRowContext(ctx, `SELECT current_setting('server_version_num')::int, version(),
-		current_setting('data_checksums')`).Scan(&num, &s.FullVersion, &checksums)
+	s := &Snapshot{Format: Format, Taken: time.Now().UTC().Format(time.RFC3339), Probes: map[string][]string{}}
+	err = c.QueryRowContext(ctx, about).Scan(&num, &s.FullVersion, &s.Checksums, &s.Standby, &s.Limited, &s.Managed, pq.Array(&s.Preload))
+	if err != nil && c.begin(ctx) == nil { // a fork may not know these functions, but it knows its name
+		_ = c.QueryRowContext(ctx, "SELECT version()").Scan(&s.FullVersion)
+	}
+	for _, f := range forks {
+		if strings.Contains(s.FullVersion, f) {
+			return nil, fmt.Errorf("this server is not PostgreSQL but %q; its releases and fixes differ, so pghop cannot judge it", s.FullVersion)
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("connect: %w", err)
 	}
@@ -207,27 +303,20 @@ func Cluster(ctx context.Context, dsn string) (*Snapshot, error) {
 		return nil, fmt.Errorf("PostgreSQL 12 or later is required, found %d", num)
 	}
 	s.Version = fmt.Sprintf("%d.%d", num/10000, num%10000)
-	s.Checksums = checksums == "on"
-	if err := db.QueryRowContext(ctx, `SELECT coalesce((SELECT CASE
-		WHEN name LIKE 'rds.%' THEN 'Amazon RDS or Aurora'
-		WHEN name LIKE 'cloudsql.%' THEN 'Google Cloud SQL'
-		WHEN name LIKE 'azure.%' THEN 'Azure Database' END
-		FROM pg_settings WHERE name ~ '^(rds|cloudsql|azure)\.' LIMIT 1), '')`).Scan(&s.Managed); err != nil {
-		return nil, err
+	var names []string
+	bad := c.batch(ctx, []query{
+		{"settings", settings, func(r *sql.Rows) error { return scanStr(r, &s.Settings) }},
+		{"databases", `SELECT datname FROM pg_database WHERE datallowconn AND datconnlimit <> -2 AND datname <> 'template1' ORDER BY 1`,
+			func(r *sql.Rows) error { return scanStr(r, &names) }},
+	})
+	if len(bad) > 0 {
+		return nil, errors.New(strings.Join(bad, "; "))
 	}
-	if s.Settings, err = strs(ctx, db, settings); err != nil {
-		return nil, fmt.Errorf("settings: %w", err)
-	}
-	s.Probes = map[string][]string{}
-	if err := runProbes(ctx, db, union(clusterProbes), s.Probes); err != nil {
-		return nil, err
-	}
-	names, err := strs(ctx, db, `SELECT datname FROM pg_database WHERE datallowconn AND datname <> 'template1' ORDER BY 1`)
-	if err != nil {
-		return nil, err
-	}
+	s.Unchecked = c.probes(ctx, clusterProbes, s.Probes)
+
 	// A few databases at a time: quick over a slow network, and still only a handful of connections.
 	found, errs := make([]*Database, len(names)), make([]error, len(names))
+	unchecked := make([][]string, len(names))
 	slot := make(chan struct{}, parallel)
 	var wg sync.WaitGroup
 	for i, n := range names {
@@ -236,7 +325,7 @@ func Cluster(ctx context.Context, dsn string) (*Snapshot, error) {
 			defer wg.Done()
 			slot <- struct{}{}
 			defer func() { <-slot }()
-			found[i], errs[i] = database(ctx, dsn, n, num)
+			found[i], unchecked[i], errs[i] = database(ctx, dsn, n, num)
 		}()
 	}
 	wg.Wait()
@@ -249,6 +338,9 @@ func Cluster(ctx context.Context, dsn string) (*Snapshot, error) {
 			continue
 		}
 		s.Databases = append(s.Databases, *found[i])
+		for _, u := range unchecked[i] {
+			s.Unchecked = append(s.Unchecked, n+": "+u)
+		}
 	}
 	if len(s.Databases) == 0 {
 		return nil, fmt.Errorf("no database could be read: %s", strings.Join(s.Skipped, "; "))
@@ -256,54 +348,91 @@ func Cluster(ctx context.Context, dsn string) (*Snapshot, error) {
 	return s, nil
 }
 
-func database(ctx context.Context, dsn, name string, num int) (*Database, error) {
-	db, err := open(dsn, name)
+const extensions = `SELECT e.extname, e.extversion, coalesce(a.default_version, ''),
+	ARRAY(SELECT r.extname::text FROM pg_depend p JOIN pg_extension r ON r.oid = p.refobjid
+		WHERE p.classid = 'pg_extension'::regclass AND p.objid = e.oid
+		AND p.refclassid = 'pg_extension'::regclass ORDER BY 1),
+	coalesce((SELECT v.requires::text[] FROM pg_available_extension_versions v
+		WHERE v.name = e.extname AND v.version = a.default_version), '{}')
+	FROM pg_extension e LEFT JOIN pg_available_extensions a ON a.name = e.extname ORDER BY 1`
+
+// datlocprovider exists from PostgreSQL 15; to_jsonb keeps the query valid before that.
+const nonLibc = `SELECT coalesce(to_jsonb(d)->>'datlocprovider', 'c') <> 'c' FROM pg_database d WHERE datname = current_database()`
+
+// database reads one database. The strings name checks that failed on their own.
+func database(ctx context.Context, dsn, name string, num int) (*Database, []string, error) {
+	c, err := connect(ctx, dsn, name)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	defer db.Close()
+	defer c.close()
 	d := &Database{Name: name, Probes: map[string][]string{}}
-	rows, err := db.QueryContext(ctx, `SELECT e.extname, e.extversion, coalesce(a.default_version, ''),
-		ARRAY(SELECT r.extname::text FROM pg_depend p JOIN pg_extension r ON r.oid = p.refobjid
-			WHERE p.classid = 'pg_extension'::regclass AND p.objid = e.oid
-			AND p.refclassid = 'pg_extension'::regclass ORDER BY 1),
-		coalesce((SELECT v.requires::text[] FROM pg_available_extension_versions v
-			WHERE v.name = e.extname AND v.version = a.default_version), '{}')
-		FROM pg_extension e LEFT JOIN pg_available_extensions a ON a.name = e.extname ORDER BY 1`)
-	if err != nil {
-		return nil, err
+	actual, body := "NULL::text", "NULL::text"
+	if num >= 150000 {
+		actual = "pg_database_collation_actual_version(d.oid)"
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var e Extension
-		if err := rows.Scan(&e.Name, &e.Version, &e.Available, pq.Array(&e.Requires), pq.Array(&e.AvailableRequires)); err != nil {
-			return nil, err
+	if num >= 140000 {
+		body = "pg_get_function_sqlbody(p.oid)"
+	}
+	probe := func(r *sql.Rows) error { return scanProbes(r, d.Probes) }
+	libs := map[[2]string]string{}
+	// The first query must work. Without the extension list there is nothing to say.
+	bad := c.batch(ctx, []query{
+		{"extensions", extensions, func(r *sql.Rows) error {
+			var e Extension
+			err := r.Scan(&e.Name, &e.Version, &e.Available, pq.Array(&e.Requires), pq.Array(&e.AvailableRequires))
+			d.Extensions = append(d.Extensions, e)
+			return err
+		}},
+		{"collations", fmt.Sprintf(collationQuery, actual), func(r *sql.Rows) error {
+			var x Collation
+			err := r.Scan(&x.Name, &x.Default, &x.Recorded, &x.Actual, pq.Array(&x.Indexes))
+			d.Collations = append(d.Collations, x)
+			return err
+		}},
+		{"locale provider", nonLibc, func(r *sql.Rows) error { return r.Scan(&d.NonLibc) }},
+		{"index checks", indexQuery(), probe},
+		{"library functions", libQuery(), func(r *sql.Rows) error {
+			var ext, lib, call string
+			err := r.Scan(&ext, &lib, &call)
+			libs[[2]string{ext, lib}] = call
+			return err
+		}},
+	})
+	for _, b := range bad {
+		if strings.HasPrefix(b, "extensions:") {
+			return nil, nil, errors.New(b)
 		}
-		d.Extensions = append(d.Extensions, e)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
+	bad = append(bad, c.probes(ctx, objectProbes, d.Probes)...)
+	// On its own, because reading a view's definition can wait for a lock.
+	bad = append(bad, c.batch(ctx, []query{{"views and functions on system catalogs", fmt.Sprintf(catalogUse, body), func(r *sql.Rows) error {
+		var u CatalogUse
+		err := r.Scan(&u.Kind, &u.Name, pq.Array(&u.Names))
+		d.Catalog = append(d.Catalog, u)
+		return err
+	}}})...)
 	for i := range d.Extensions {
-		if err := libVersions(ctx, db, &d.Extensions[i]); err != nil {
-			return nil, err
+		e := &d.Extensions[i]
+		for lib := range libFuncs[e.Name] {
+			call := libs[[2]string{e.Name, lib}]
+			if call == "" {
+				continue
+			}
+			var v sql.NullString
+			if err := c.QueryRowContext(ctx, call).Scan(&v); err != nil {
+				_ = c.begin(ctx) // a broken library must not stop the scan; the version stays unknown
+				continue
+			}
+			if v.Valid {
+				if e.Libs == nil {
+					e.Libs = map[string]string{}
+				}
+				e.Libs[lib] = v.String
+			}
 		}
 	}
-	if d.Collations, err = collations(ctx, db, num); err != nil {
-		return nil, fmt.Errorf("collations: %w", err)
-	}
-	// datlocprovider exists from PostgreSQL 15; to_jsonb keeps the query valid before that.
-	if err := db.QueryRowContext(ctx, `SELECT coalesce(to_jsonb(d)->>'datlocprovider', 'c') <> 'c'
-		FROM pg_database d WHERE datname = current_database()`).Scan(&d.NonLibc); err != nil {
-		return nil, err
-	}
-	if err := runProbes(ctx, db, indexQuery(), d.Probes); err != nil {
-		return nil, err
-	}
-	if err := runProbes(ctx, db, union(objectProbes), d.Probes); err != nil {
-		return nil, err
-	}
-	return d, nil
+	return d, bad, nil
 }
 
 // collationQuery lists the library sort orders in use. %s reads the current version of
@@ -343,76 +472,34 @@ AND NOT (co.provider = 'c' AND co.locale ~ '^(C|POSIX)(\.|$)')
 AND (co.is_default OR EXISTS (SELECT FROM idx WHERE idx.coll = co.oid))
 ORDER BY co.is_default DESC, co.name`
 
-func collations(ctx context.Context, db *sql.DB, num int) ([]Collation, error) {
-	actual := "NULL::text"
-	if num >= 150000 {
-		actual = "pg_database_collation_actual_version(d.oid)"
-	}
-	rows, err := db.QueryContext(ctx, fmt.Sprintf(collationQuery, actual))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Collation
-	for rows.Next() {
-		var c Collation
-		if err := rows.Scan(&c.Name, &c.Default, &c.Recorded, &c.Actual, pq.Array(&c.Indexes)); err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
-}
-
 // libFuncs maps an extension to the function that reports each library's version.
 var libFuncs = map[string]map[string]string{"postgis": {"geos": "postgis_geos_version"}}
 
-func libVersions(ctx context.Context, db *sql.DB, e *Extension) error {
-	for lib, fn := range libFuncs[e.Name] {
-		// Only call the function if it belongs to the extension, never a lookalike.
-		var call string
-		err := db.QueryRowContext(ctx, `SELECT format('SELECT %I.%I()', n.nspname, p.proname)
-			FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-			JOIN pg_depend d ON d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e'
-			JOIN pg_extension x ON d.refclassid = 'pg_extension'::regclass AND d.refobjid = x.oid
-			WHERE x.extname = $1 AND p.proname = $2 AND p.pronargs = 0`, e.Name, fn).Scan(&call)
-		if err == sql.ErrNoRows {
-			continue
+// libQuery finds those functions. It only accepts one that belongs to the extension, never a lookalike.
+func libQuery() string {
+	var vals []string
+	for ext, fns := range libFuncs {
+		for lib, fn := range fns {
+			vals = append(vals, fmt.Sprintf("('%s', '%s', '%s')", ext, lib, fn))
 		}
-		if err != nil {
-			return err
-		}
-		var v sql.NullString
-		if err := db.QueryRowContext(ctx, call).Scan(&v); err != nil || !v.Valid {
-			continue // a broken library must not stop the scan; the version stays unknown
-		}
-		if e.Libs == nil {
-			e.Libs = map[string]string{}
-		}
-		e.Libs[lib] = v.String
 	}
-	return nil
+	return `SELECT f.ext, f.lib, format('SELECT %I.%I()', n.nspname, p.proname)
+		FROM (VALUES ` + strings.Join(vals, ", ") + `) f(ext, lib, fn)
+		JOIN pg_extension x ON x.extname = f.ext
+		JOIN pg_depend d ON d.classid = 'pg_proc'::regclass AND d.deptype = 'e' AND d.refclassid = 'pg_extension'::regclass AND d.refobjid = x.oid
+		JOIN pg_proc p ON p.oid = d.objid AND p.proname = f.fn AND p.pronargs = 0
+		JOIN pg_namespace n ON n.oid = p.pronamespace`
 }
 
-func strs(ctx context.Context, db *sql.DB, q string) ([]string, error) {
-	rows, err := db.QueryContext(ctx, q)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var v string
-		if err := rows.Scan(&v); err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
+// conn is one connection inside a read-only transaction.
+type conn struct {
+	*sql.Conn
+	db *sql.DB
 }
 
-// open connects with every session forced read-only.
-func open(dsn, dbname string) (*sql.DB, error) {
+func (c *conn) close() { _ = c.Conn.Close(); _ = c.db.Close() }
+
+func connect(ctx context.Context, dsn, dbname string) (*conn, error) {
 	full, err := withSettings(dsn, dbname)
 	if err != nil {
 		return nil, err
@@ -421,12 +508,137 @@ func open(dsn, dbname string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(1)
-	return db, nil
+	raw, err := db.Conn(ctx)
+	if err != nil {
+		_ = db.Close()
+		if strings.Contains(err.Error(), "startup parameter") {
+			err = fmt.Errorf("%w (this looks like PgBouncer; connect to PostgreSQL directly)", err)
+		}
+		return nil, fmt.Errorf("connect: %w", err)
+	}
+	c := &conn{raw, db}
+	if err := c.begin(ctx); err != nil {
+		c.close()
+		return nil, err
+	}
+	return c, nil
+}
+
+// begin starts over in a fresh read-only transaction. The settings end with it, so nothing
+// leaks into a pooled connection. The fixed search_path keeps functions and operators that a
+// database owner planted from running with this role's rights.
+func (c *conn) begin(ctx context.Context) error {
+	_, err := c.ExecContext(ctx, `ROLLBACK; BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL search_path = pg_catalog;
+		SET LOCAL statement_timeout = '30s'; SET LOCAL lock_timeout = '3s'; SET LOCAL DateStyle = ISO; SET LOCAL jit = off`)
+	return err
+}
+
+type query struct {
+	name, sql string
+	row       func(*sql.Rows) error
+}
+
+// batch sends the queries in one network round trip. If that fails, each unanswered one runs
+// alone, so one check the server refuses costs only that check. It returns those that failed.
+func (c *conn) batch(ctx context.Context, qs []query) []string {
+	done, err := c.send(ctx, qs)
+	if err == nil {
+		return nil
+	}
+	var bad []string
+	for _, q := range qs[done:] {
+		if err := c.begin(ctx); err != nil {
+			bad = append(bad, q.name+": "+err.Error())
+			continue
+		}
+		if len(qs)-done > 1 {
+			_, err = c.send(ctx, []query{q})
+		}
+		if err != nil {
+			bad = append(bad, q.name+": "+err.Error())
+			_ = c.begin(ctx)
+		}
+	}
+	return bad
+}
+
+// send returns how many queries were read completely.
+func (c *conn) send(ctx context.Context, qs []query) (int, error) {
+	texts := make([]string, len(qs))
+	for i, q := range qs {
+		texts[i] = q.sql
+	}
+	rows, err := c.QueryContext(ctx, strings.Join(texts, ";\n"))
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	for i, q := range qs {
+		for rows.Next() {
+			if err := q.row(rows); err != nil {
+				return i, err
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return i, err
+		}
+		if i < len(qs)-1 && !rows.NextResultSet() {
+			if err := rows.Err(); err != nil {
+				return i + 1, err
+			}
+			return i + 1, errors.New("the server answered fewer queries than were sent")
+		}
+	}
+	return len(qs), rows.Err()
+}
+
+// probes runs named checks as one query, or one by one if that fails.
+func (c *conn) probes(ctx context.Context, qs map[string]string, out map[string][]string) []string {
+	row := func(r *sql.Rows) error { return scanProbes(r, out) }
+	if _, err := c.send(ctx, []query{{"checks", union(qs), row}}); err == nil {
+		return nil
+	}
+	for k := range qs {
+		delete(out, k)
+	}
+	var one []query
+	for name, q := range qs {
+		one = append(one, query{name, union(map[string]string{name: q}), row})
+	}
+	sort.Slice(one, func(i, j int) bool { return one[i].name < one[j].name })
+	var bad []string
+	for _, q := range one {
+		if ctx.Err() != nil {
+			return append(bad, ctx.Err().Error())
+		}
+		_ = c.begin(ctx)
+		if _, err := c.send(ctx, []query{q}); err != nil {
+			delete(out, q.name)
+			bad = append(bad, q.name+": "+err.Error())
+		}
+	}
+	_ = c.begin(ctx)
+	return bad
+}
+
+func scanStr(r *sql.Rows, out *[]string) error {
+	var v string
+	err := r.Scan(&v)
+	*out = append(*out, v)
+	return err
+}
+
+func scanProbes(r *sql.Rows, out map[string][]string) error {
+	var name, object string
+	if err := r.Scan(&name, &object); err != nil {
+		return err
+	}
+	out[name] = append(out[name], object)
+	return nil
 }
 
 func withSettings(dsn, dbname string) (string, error) {
-	set := [][2]string{{"default_transaction_read_only", "on"}, {"statement_timeout", "30000"}, {"application_name", "pghop"}}
+	set := [][2]string{{"application_name", "pghop"}}
 	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
 		u, err := url.Parse(dsn)
 		if err != nil {

@@ -1,0 +1,25 @@
+product: "citus"
+extension: "citus"
+how: "Install the package on every node, restart them all, then update the coordinator and the workers. On 12.1, use at least 12.1.18 with the November 2026 PostgreSQL releases."
+bridge: true
+as_of: "2026-12-23"
+coverage: "Current release of each major line. The SQL version of 12.1 does not show the patch release. No CVE record was found."
+
+lines:
+  - {line: "15.0", latest: "15.0-1", package: "15.0.0", pg: [17, 19], breaking: true}
+  - {line: "14.4", latest: "14.4-1", package: "14.4.1", pg: [16, 18], breaking: true}
+  - {line: "13.6", latest: "13.6-1", package: "13.6.0", pg: [15, 17], breaking: true}
+  - {line: "12.1", latest: "12.1-1", package: "12.1.18", pg: [14, 16]}
+lines_source: "https://github.com/citusdata/citus/blob/v15.0.0/CHANGELOG.md"
+
+# Known bugs that are not CVEs. "probe" names a check compiled into pghop, never SQL.
+bugs:
+  - id: "CITUS-2026-11"
+    severity: "medium"
+    introduced: "13.0"
+    fixed: ["14.4", "13.6"]
+    servers: ["18.7", "17.12", "16.16", "15.20"]
+    title: "Some distributed queries fail to plan on the November 2026 PostgreSQL releases"
+    action: "Update Citus."
+    source: "https://github.com/citusdata/citus/pull/8975"
+

@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/amgraber/pghop/version"
 )
 
 // Format writes a rules file in one fixed layout: one line per release line and CVE, so a
@@ -22,6 +25,11 @@ func Format(d *Doc) []byte {
 	if len(d.Family) > 0 {
 		fmt.Fprintf(b, "family: %s\n", list(d.Family))
 	}
+	field("update", d.Update)
+	field("how", d.How)
+	if d.Bridge {
+		b.WriteString("bridge: true\n")
+	}
 	field("as_of", d.AsOf)
 	field("coverage", d.Coverage)
 	b.WriteString("\nlines:\n")
@@ -29,6 +37,7 @@ func Format(d *Doc) []byte {
 		m := flow{}
 		m.str("line", l.Line)
 		m.str("latest", l.Latest)
+		m.str("package", l.Package)
 		m.str("eol", l.EOL)
 		if len(l.PG) == 2 {
 			m.raw("pg", fmt.Sprintf("[%d, %d]", l.PG[0], l.PG[1]))
@@ -44,6 +53,17 @@ func Format(d *Doc) []byte {
 		fmt.Fprintf(b, "  - %s\n", m)
 	}
 	field("lines_source", d.LinesSource)
+	if len(d.Released) > 0 {
+		b.WriteString("\n# When each version came out, to tell how long a fix has been available.\nreleased:\n")
+		vs := make([]string, 0, len(d.Released))
+		for v := range d.Released {
+			vs = append(vs, v)
+		}
+		sort.Slice(vs, func(i, j int) bool { return version.Less(vs[j], vs[i]) })
+		for _, v := range vs {
+			fmt.Fprintf(b, "  %s: %s\n", quote(v), quote(d.Released[v]))
+		}
+	}
 	if len(d.Bundled) > 0 {
 		b.WriteString("\n# Extensions shipped with PostgreSQL itself. Their fixes arrive with the server packages.\nbundled:\n")
 		for _, x := range d.Bundled {
@@ -54,6 +74,21 @@ func Format(d *Doc) []byte {
 		b.WriteString("\n# Known bugs that are not CVEs. \"probe\" names a check compiled into pghop, never SQL.\nbugs:\n")
 		for _, a := range d.Bugs {
 			block(b, a.pairs())
+		}
+	}
+	if len(d.MinorChanges) > 0 {
+		b.WriteString("\n# Steps that belong to installing a minor release.\nminor_changes:\n")
+		for _, c := range d.MinorChanges {
+			m := flow{}
+			m.str("id", c.ID)
+			m.list("fixed", c.Fixed)
+			m.str("level", c.Level)
+			m.list("settings", c.Settings)
+			m.str("probe", c.Probe)
+			m.str("title", c.Title)
+			m.str("action", c.Action)
+			m.str("source", c.Source)
+			block(b, m)
 		}
 	}
 	if len(d.MajorChanges) > 0 {
@@ -72,6 +107,16 @@ func Format(d *Doc) []byte {
 			m.str("title", c.Title)
 			m.str("action", c.Action)
 			m.str("source", c.Source)
+			block(b, m)
+		}
+	}
+	if len(d.Catalog) > 0 {
+		b.WriteString("\n# System catalog names that went away or changed shape. Views that use them break.\ncatalog:\n")
+		for _, c := range d.Catalog {
+			m := flow{}
+			m.raw("major", strconv.Itoa(c.Major))
+			m.list("gone", c.Gone)
+			m.list("changed", c.Changed)
 			block(b, m)
 		}
 	}
@@ -100,6 +145,7 @@ func (a Advisory) pairs() flow {
 	m.str("module", a.Module)
 	m.str("introduced", a.Introduced)
 	m.list("fixed", a.Fixed)
+	m.list("servers", a.Servers)
 	m.list("unconfirmed", a.Unconfirmed)
 	m.str("title", a.Title)
 	m.str("probe", a.Probe)

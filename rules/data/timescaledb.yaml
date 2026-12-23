@@ -1,0 +1,142 @@
+product: "timescaledb"
+extension: "timescaledb"
+how: "Run ALTER EXTENSION as the first command of a new session (psql -X). Restart PostgreSQL if the release notes mention loader changes."
+bridge: true
+as_of: "2026-12-23"
+coverage: "Lines for PostgreSQL 13 to 18, all published security advisories and CVE records found, and the November 2026 scheduler failure."
+
+lines:
+  - {line: "2.32", latest: "2.32.3", pg: [16, 18]}
+  - {line: "2.31", latest: "2.31.2", pg: [16, 18]}
+  - {line: "2.30", latest: "2.30.3", pg: [16, 18]}
+  - {line: "2.29", latest: "2.29.3", pg: [16, 18]}
+  - {line: "2.28", latest: "2.28.5", pg: [15, 18]}
+  - {line: "2.27", latest: "2.27.3", pg: [15, 18]}
+  - {line: "2.26", latest: "2.26.4", pg: [15, 18]}
+  - {line: "2.25", latest: "2.25.2", pg: [15, 18]}
+  - {line: "2.24", latest: "2.24.0", pg: [15, 18]}
+  - {line: "2.23", latest: "2.23.1", pg: [15, 18]}
+  - {line: "2.22", latest: "2.22.1", pg: [15, 17]}
+  - {line: "2.21", latest: "2.21.4", pg: [15, 17]}
+  - {line: "2.20", latest: "2.20.3", pg: [15, 17]}
+  - {line: "2.19", latest: "2.19.3", pg: [14, 17]}
+  - {line: "2.18", latest: "2.18.2", pg: [14, 17]}
+  - {line: "2.17", latest: "2.17.2", pg: [14, 17]}
+  - {line: "2.16", latest: "2.16.1", pg: [14, 16]}
+  - {line: "2.15", latest: "2.15.3", pg: [13, 16]}
+  - {line: "2.14", latest: "2.14.2", pg: [13, 16]}
+  - {line: "2.13", latest: "2.13.1", pg: [13, 16]}
+lines_source: "https://www.tigerdata.com/docs/deploy/self-hosted/upgrades/upgrade-pg"
+
+# When each version came out, to tell how long a fix has been available.
+released:
+  "2.32.3": "2026-12-10"
+  "2.32.2": "2026-12-01"
+  "2.32.1": "2026-11-19"
+  "2.32.0": "2026-11-11"
+  "2.31.2": "2026-11-18"
+  "2.31.0": "2026-10-20"
+  "2.30.3": "2026-11-18"
+  "2.30.2": "2026-09-29"
+  "2.30.1": "2026-09-17"
+  "2.30.0": "2026-09-08"
+  "2.29.3": "2026-11-18"
+  "2.29.2": "2026-08-18"
+  "2.29.1": "2026-08-04"
+  "2.29.0": "2026-07-28"
+  "2.28.5": "2026-11-17"
+  "2.28.3": "2026-07-16"
+  "2.28.2": "2026-06-30"
+  "2.28.1": "2026-06-23"
+  "2.28.0": "2026-06-16"
+  "2.27.3": "2026-11-17"
+  "2.27.2": "2026-06-02"
+  "2.27.1": "2026-05-19"
+  "2.27.0": "2026-05-12"
+  "2.26.4": "2026-04-28"
+  "2.26.3": "2026-04-14"
+  "2.26.2": "2026-04-07"
+  "2.26.1": "2026-03-30"
+  "2.26.0": "2026-03-24"
+  "2.25.2": "2026-03-03"
+  "2.25.1": "2026-02-17"
+  "2.25.0": "2026-01-29"
+  "2.24.0": "2025-12-03"
+  "2.23.1": "2025-11-13"
+  "2.23.0": "2025-10-29"
+  "2.22.1": "2025-09-30"
+  "2.22.0": "2025-09-02"
+  "2.21.4": "2025-09-25"
+  "2.21.3": "2025-08-12"
+  "2.21.2": "2025-08-05"
+  "2.21.1": "2025-07-22"
+  "2.21.0": "2025-07-08"
+  "2.20.3": "2025-06-11"
+  "2.20.2": "2025-06-02"
+  "2.20.1": "2025-05-27"
+  "2.20.0": "2025-05-15"
+  "2.19.3": "2025-04-15"
+  "2.19.2": "2025-04-07"
+  "2.19.1": "2025-04-01"
+  "2.19.0": "2025-03-18"
+  "2.18.2": "2025-02-19"
+  "2.18.1": "2025-02-10"
+  "2.18.0": "2025-01-23"
+  "2.17.2": "2024-11-06"
+  "2.17.1": "2024-10-21"
+  "2.17.0": "2024-10-08"
+  "2.16.1": "2024-08-06"
+  "2.16.0": "2024-07-31"
+  "2.15.3": "2024-07-02"
+  "2.15.2": "2024-06-07"
+  "2.15.1": "2024-05-28"
+  "2.15.0": "2024-05-08"
+  "2.14.2": "2024-02-20"
+  "2.14.1": "2024-02-14"
+  "2.14.0": "2024-02-08"
+  "2.13.1": "2024-01-09"
+  "2.13.0": "2023-11-28"
+  "2.12.2": "2023-10-19"
+  "2.12.1": "2023-10-12"
+  "2.12.0": "2023-09-27"
+  "2.11.2": "2023-08-09"
+  "2.11.1": "2023-06-29"
+  "2.11.0": "2023-05-12"
+  "2.10.3": "2023-04-26"
+  "2.10.2": "2023-04-20"
+  "2.10.1": "2023-03-07"
+  "2.10.0": "2023-02-21"
+  "2.9.3": "2023-02-03"
+  "2.9.2": "2023-01-26"
+  "2.9.1": "2022-12-23"
+  "2.9.0": "2022-12-15"
+  "2.8.1": "2022-10-06"
+  "2.8.0": "2022-08-30"
+  "2.7.2": "2022-07-26"
+  "2.7.1": "2022-07-07"
+  "2.7.0": "2022-05-24"
+  "2.6.1": "2022-04-11"
+  "2.6.0": "2022-02-16"
+  "2.5.2": "2022-02-09"
+  "2.5.1": "2021-12-02"
+  "2.5.0": "2021-10-28"
+
+# Known bugs that are not CVEs. "probe" names a check compiled into pghop, never SQL.
+bugs:
+  - id: "TS-11015"
+    severity: "high"
+    fixed: ["2.32.1", "2.31.2", "2.30.3", "2.29.3", "2.28.5", "2.27.3"]
+    servers: ["18.7", "17.12", "16.16", "15.20"]
+    title: "Every scheduled job fails on the November 2026 PostgreSQL releases: compression, retention and continuous aggregates stop"
+    action: "Update TimescaleDB, then check timescaledb_information.job_errors."
+    source: "https://github.com/timescale/timescaledb/pull/11015"
+
+cves_source: "https://www.cve.org/"
+cves:
+  - {id: "CVE-2026-70635", cvss: 7.1, component: "core", fixed: ["2.29.2"], title: "Out-of-bounds read when decompressing dictionaries in bulk", source: "https://www.cve.org/CVERecord?id=CVE-2026-70635"}
+  - {id: "CVE-2026-70634", cvss: 8.1, component: "core", fixed: ["2.29.2"], title: "Out-of-bounds read in dictionary compression discloses memory", source: "https://www.cve.org/CVERecord?id=CVE-2026-70634"}
+  - {id: "CVE-2026-70633", cvss: 6.5, component: "core", fixed: ["2.29.2"], title: "Out-of-bounds read in Gorilla compression can crash the server", source: "https://www.cve.org/CVERecord?id=CVE-2026-70633"}
+  - {id: "GHSA-hcfx-29v5-2rcw", severity: "high", component: "core", introduced: "2.7.0", fixed: ["2.29.1"], title: "Missing permission checks in chunk management functions", source: "https://github.com/timescale/timescaledb/security/advisories/GHSA-hcfx-29v5-2rcw"}
+  - {id: "CVE-2026-29089", cvss: 8.8, component: "core", introduced: "2.23.0", fixed: ["2.25.2"], title: "Untrusted search path during extension upgrade", source: "https://github.com/timescale/timescaledb/security/advisories/GHSA-vgp2-jj5c-828m"}
+  - {id: "CVE-2023-25149", cvss: 8.8, component: "core", introduced: "2.8.0", fixed: ["2.9.3"], title: "Telemetry job allows privilege escalation", source: "https://github.com/timescale/timescaledb/security/advisories/GHSA-44jh-j22r-33wq"}
+  - {id: "CVE-2022-24128", severity: "high", component: "core", fixed: ["2.5.2"], title: "Privilege escalation during extension installation", source: "https://github.com/timescale/timescaledb/security/advisories/GHSA-fh8v-663w-79w9"}
