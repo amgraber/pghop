@@ -6,7 +6,8 @@ on:
 permissions: {contents: read}
 jobs:
   unit:
-    runs-on: ubuntu-latest
+    strategy: {matrix: {os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]}}
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -14,6 +15,8 @@ jobs:
       - name: go.sum matches the public checksum database
         run: rm go.sum && go mod tidy && git diff --exit-code
       - run: go test -race ./...
+      - run: go test -run '^$' -fuzz FuzzParse -fuzztime 20s ./rules
+      - run: go test -run '^$' -fuzz FuzzSnapshot -fuzztime 20s ./internal/report
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
       - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with: {version: v2.14.0}
@@ -21,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      matrix: {pg: [14, 15, 16, 17, 18, 19]}
+      matrix: {pg: [13, 14, 15, 16, 17, 18, 19]}
     services:
       postgres:
         image: postgres:${{ matrix.pg }}
@@ -37,7 +40,8 @@ jobs:
       - run: go test -count=1 ./...
       - run: go run ./cmd/pghop check --dsn "$PGHOP_TEST_DSN"
   upgrade:
-    runs-on: ubuntu-latest
+    strategy: {fail-fast: false, matrix: {os: [ubuntu-latest, ubuntu-24.04-arm]}} # indexes sort differently on ARM
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0

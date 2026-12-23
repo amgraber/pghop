@@ -434,6 +434,9 @@ func database(ctx context.Context, dsn, name string, num int) (*Database, []stri
 			}
 		}
 	}
+	if len(bad) > 0 && c.begin(ctx) != nil { // the server went away, so half a result proves nothing
+		return nil, nil, errors.New("connection lost: " + bad[0])
+	}
 	return d, bad, nil
 }
 

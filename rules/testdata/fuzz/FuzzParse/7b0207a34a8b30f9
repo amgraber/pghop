@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("A:\nB:\nC: \"\"\nbridge: true\nA_: \"\"\nX: \"\"\n\nlines:\n  - {line:0,latest:0,package:0,pg:[],breaking:true}\n  - {line:0,latest:0,package:0,pg:[], breaking:true}\n  - {line:0, latest:00, package:00, pg:[], breaking:true}\n  - {A:0, B:00, C:08,$:[00,00]}\n0_8: \"\"\n\n#000000000000000000 00000 0 00000 00000000 0000 000000 00000 0000\nbugs:\n  - id: \"\"\n    severity: \"\"\n    introduced: \"\"\n    fixed: !000000\n00000000000000000000000000\n    00008: 00\n    000008: 00\n0000000008: 000")

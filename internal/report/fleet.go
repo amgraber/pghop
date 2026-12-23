@@ -37,6 +37,13 @@ func count(r *advise.Report) (t tally) {
 	return t
 }
 
+func partial(r *advise.Report) string {
+	if len(r.Missing) > 0 {
+		return "PARTIAL SCAN, "
+	}
+	return ""
+}
+
 func cleanFleet(f *fleet.Result) *fleet.Result {
 	return copyClean(reflect.ValueOf(f)).Interface().(*fleet.Result)
 }
@@ -73,7 +80,7 @@ func FleetText(w io.Writer, f *fleet.Result) error {
 			continue
 		}
 		t := count(c.Report)
-		fmt.Fprintf(b, "%-*s  %-8s  %4d  %4d  %5d  %7d  %s\n", width, c.Name, c.Report.Version, t.critical, t.high, t.other, t.overdue, next(c.Report))
+		fmt.Fprintf(b, "%-*s  %-8s  %4d  %4d  %5d  %7d  %s%s\n", width, c.Name, c.Report.Version, t.critical, t.high, t.other, t.overdue, partial(c.Report), next(c.Report))
 	}
 	fmt.Fprintf(b, "\n%d clusters, %d not checked. Rules from %s. Run pghop check on one cluster for its full plan.\n", len(f.Clusters), failed, f.RulesAsOf)
 	_, err := io.WriteString(w, b.String())
@@ -144,7 +151,7 @@ func Evidence(w io.Writer, f *fleet.Result, now time.Time) error {
 			continue
 		}
 		t := count(c.Report)
-		fmt.Fprintf(b, "| %s | %s | %d | %d | %d | %d | %d | %s |\n", md(c.Name), c.Report.Version, t.critical, t.high, t.other, t.overdue, t.accepted, or(c.Report.Scanned, "unknown"))
+		fmt.Fprintf(b, "| %s | %s | %d | %d | %d | %d | %d | %s |\n", md(c.Name), c.Report.Version, t.critical, t.high, t.other, t.overdue, t.accepted, partial(c.Report)+or(c.Report.Scanned, "unknown"))
 	}
 	fmt.Fprintf(b, "\n## Deadlines\n\nDays from the release of a fix: critical %d, high %d, unrated %d, medium %d, low %d. An end of life is overdue from its date.\n",
 		f.Policy.Days["critical"], f.Policy.Days["high"], f.Policy.Days["unrated"], f.Policy.Days["medium"], f.Policy.Days["low"])

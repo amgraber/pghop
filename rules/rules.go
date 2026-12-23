@@ -210,10 +210,21 @@ func (s *Set) Bundled(name string) bool {
 	return false
 }
 
+// Decode reads YAML strictly. The library can panic on malformed input, and a bad file must
+// be an error, not a crash.
+func Decode(body []byte, v any) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("malformed YAML: %v", p)
+		}
+	}()
+	return yaml.NewDecoder(bytes.NewReader(body), yaml.Strict()).Decode(v)
+}
+
 // Parse strictly decodes and validates one rules file.
 func Parse(body []byte) (*Doc, error) {
 	var d Doc
-	if err := yaml.NewDecoder(bytes.NewReader(body), yaml.Strict()).Decode(&d); err != nil {
+	if err := Decode(body, &d); err != nil {
 		return nil, err
 	}
 	if d.Product == "" || len(d.Lines) == 0 {

@@ -61,11 +61,13 @@ type Plan struct {
 
 // Report is the full result.
 type Report struct {
-	Format    int       `json:"format"` // raised when a field changes meaning or goes away
-	Server    string    `json:"server"`
-	Scanned   string    `json:"scanned,omitempty"` // when the server was read
-	RulesAsOf string    `json:"rules_as_of"`
-	Version   string    `json:"version"`
+	Format    int    `json:"format"` // raised when a field changes meaning or goes away
+	Server    string `json:"server"`
+	Scanned   string `json:"scanned,omitempty"` // when the server was read
+	RulesAsOf string `json:"rules_as_of"`
+	Version   string `json:"version"`
+	// Missing lists databases and checks that could not be read. The report says nothing about them.
+	Missing   []string  `json:"missing,omitempty"`
 	Inventory []Item    `json:"inventory"`
 	Findings  []Finding `json:"findings"`
 	Plan      Plan      `json:"plan"`
@@ -95,6 +97,7 @@ func Analyze(s *inspect.Snapshot, r *rules.Set, target int, now time.Time) (*Rep
 	}
 	exts := collect(s)
 	rep := &Report{Format: 1, Server: s.FullVersion, Version: s.Version, Scanned: s.Taken, RulesAsOf: r.Postgres.AsOf}
+	rep.Missing = append(slices.Clone(s.Skipped), s.Unchecked...)
 	rep.Inventory = []Item{{Name: "PostgreSQL", Version: s.Version}}
 	for _, e := range exts {
 		rep.Inventory = append(rep.Inventory, Item{Name: e.name, Version: e.version, Databases: e.dbs})

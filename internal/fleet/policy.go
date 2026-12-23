@@ -2,16 +2,14 @@
 package fleet
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"regexp"
 	"strings"
 	"time"
 
-	"github.com/goccy/go-yaml"
-
 	"github.com/amgraber/pghop/internal/advise"
+	"github.com/amgraber/pghop/rules"
 )
 
 // Policy says how fast fixes must be installed and which risks someone has accepted.
@@ -123,7 +121,7 @@ func readYAML(path string, v any) error {
 	if err != nil {
 		return err
 	}
-	if err := yaml.NewDecoder(bytes.NewReader(b), yaml.Strict()).Decode(v); err != nil {
+	if err := rules.Decode(b, v); err != nil {
 		// The error quotes the file, which may hold a password.
 		line, _, _ := strings.Cut(err.Error(), "\n")
 		return fmt.Errorf("%s: %s", path, line)

@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"runtime/debug"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -48,7 +49,8 @@ The DSN defaults to DATABASE_URL, then the usual PG* variables.
 --rules URL (or PGHOP_RULES) picks the rules: builtin: (default), feed: (latest published),
 https://.../rules.json, file:./rules or postgres://...
 --policy FILE sets patch deadlines and accepted risks. --format markdown writes an audit report.
-Exit codes: 0 fine, 1 findings at or above --fail-on or past a deadline with --fail-overdue, 2 error.
+Exit codes: 0 fine, 1 findings at or above --fail-on or past a deadline with --fail-overdue,
+2 error, or a gate that could not check everything.
 `
 
 func main() {
@@ -81,6 +83,9 @@ func run(ctx context.Context, args []string) (int, error) {
 		s, err := inspect.Cluster(ctx, *dsn)
 		if err != nil {
 			return 2, err
+		}
+		for _, x := range append(s.Skipped, s.Unchecked...) {
+			fmt.Fprintln(os.Stderr, "pghop: not read:", x)
 		}
 		return 0, printJSON(s)
 	case "rules":
@@ -169,6 +174,9 @@ func check(ctx context.Context, args []string) (int, error) {
 	for _, c := range res.Clusters {
 		if c.Report == nil {
 			return 2, fmt.Errorf("%s could not be checked", c.Name) // an unchecked cluster is never a pass
+		}
+		if len(c.Report.Missing) > 0 && (*failOn != "" || *failOverdue) {
+			return 2, fmt.Errorf("%s was only partly checked, which is not a pass: %s", c.Name, strings.Join(c.Report.Missing, "; "))
 		}
 		for _, f := range c.Report.Findings {
 			if f.Accepted != "" {

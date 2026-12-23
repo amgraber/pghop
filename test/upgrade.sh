@@ -37,6 +37,11 @@ create table parent (v int not null); create table child (v int not null); alter
 SQL
 [ "$from" -lt 18 ] && sql -d app -c 'alter table child alter v drop not null'
 [ "$from" -lt 17 ] && sql -d app -c 'create extension adminpack'
+# pg_upgrade --check does not notice these views; the real run then fails halfway.
+view=
+[ "$from" -lt 18 ] && [ "$to" -ge 18 ] && view="select wal_write from pg_stat_wal"
+[ "$from" -eq 18 ] && [ "$to" -ge 19 ] && view="select sync_error_count from pg_stat_subscription_stats"
+[ -n "$view" ] && sql -d app -c "create view mon as $view"
 sql -d app -c "select pg_create_logical_replication_slot('cdc', 'pgoutput')" >/dev/null
 sql -d app -c "begin; insert into regs values ('now'); prepare transaction 'stuck'"
 
@@ -48,6 +53,7 @@ expect "prepared transactions"; expect "app: public.regs.r"; expect "do not allo
 [ "$from" -lt 17 ] && [ "$to" -ge 17 ] && expect "adminpack"
 [ "$from" -lt 18 ] && [ "$to" -ge 18 ] && expect "app: public.child.v"
 [ "$to" -ge 19 ] && expect "app: public.ip_gist"
+[ -n "$view" ] && expect "app: public.mon uses"
 echo "ok: pghop $from -> $to lists every planted problem"
 
 sums=(); [ "$to" -ge 18 ] && [ "$(sql -d app -c 'show data_checksums')" = off ] && { expect "no-data-checksums"; sums=(--no-data-checksums); }
@@ -60,7 +66,7 @@ echo "ok: pg_upgrade refuses it: $(grep -m1 -A2 -iE 'fatal' "$dir/check" | tr '\
 # Do what the plan says.
 start "$old" "$dir/old"
 sql -d app -c "rollback prepared 'stuck'" -c 'alter table regs alter r type text' -c 'alter table acl alter a type text[] using a::text[]' \
-  -c 'alter table child alter v set not null' -c 'drop index ip_gist' -c "select pg_drop_replication_slot('cdc')" -c 'drop extension if exists adminpack' >/dev/null
+  -c 'alter table child alter v set not null' -c 'drop index ip_gist' -c "select pg_drop_replication_slot('cdc')" -c 'drop extension if exists adminpack' -c 'drop view if exists mon' >/dev/null 2>&1
 sql -d postgres -c 'alter database closed allow_connections true'
 "$pghop" check --dsn "$dsn" --target "$to" > "$dir/plan"
 grep -q "RESOLVE FIRST" "$dir/plan" && { cat "$dir/plan"; fail "blockers are left after following the plan"; }
