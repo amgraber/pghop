@@ -2,7 +2,7 @@
 
 pghop looks at your PostgreSQL cluster and tells you how to upgrade it safely, extensions included.
 
-`pg_upgrade --check` needs the new version installed next to the old one, and stops at problems it finds. pghop runs from your laptop weeks earlier, over a normal read-only connection, and gives you the whole path in order:
+`pg_upgrade --check` needs the new version installed next to the old one, and it misses things: it passes clusters whose upgrade then fails halfway on a monitoring view. pghop runs from your laptop weeks earlier, over a normal read-only connection, and gives you the whole path in order:
 
 ```text
 PostgreSQL 16.4
@@ -35,10 +35,15 @@ It covers:
 - **Known bugs:** the ones that need action, with the exact indexes to rebuild
 - **Extensions:** which release to be on before and after, in dependency order
 - **Blockers:** prepared transactions, unsupported column types, removed extensions and more
-- **Side effects:** replication slots, standbys, removed settings, planner statistics
+- **Order:** extensions that must be updated before PostgreSQL, even for a minor release
+- **Your own objects:** views and functions that use system columns the new version removed
+- **Replication:** slots, subscriptions, standbys, and steps for Patroni, Citus, pglogical and CloudNativePG
+- **Side effects:** backups, removed settings, planner statistics
 - **Text sorting:** indexes that a glibc or ICU change may have broken
 
-It has rules for PostgreSQL 14 to 19, [pgvector](https://github.com/pgvector/pgvector) and [PostGIS](https://postgis.net). Any other extension is reported as unknown, never as fine.
+It has rules for PostgreSQL 14 to 19, pgvector, PostGIS, TimescaleDB, Citus, pg_cron, pg_partman, pg_repack, pgaudit, hypopg and pgRouting. It also plans the way out of 12 and 13, but does not list their CVEs. Any other extension is reported as unknown, never as fine.
+
+[Failures people reported](docs/real-failures.md) shows which real incidents it was tested against, and which it was not.
 
 ## Install
 
@@ -58,9 +63,29 @@ pghop check --all                               # every CVE, not only the worst 
 pghop check --format json --fail-on high        # for CI: exit code 1 on high or critical findings
 ```
 
+### Many clusters
+
+```yaml
+# fleet.yaml
+clusters:
+  - {name: billing, dsn: "postgres://pghop:${BILLING_PW}@db1/postgres"}
+  - {name: search, dsn: "service=search", target: 18}
+  - {name: offline, snapshot: offline.json}
+```
+
+```sh
+pghop check --fleet fleet.yaml                        # one line per cluster
+pghop check --fleet fleet.yaml --format prometheus    # metrics for the node exporter
+pghop check --fleet fleet.yaml --format markdown      # dated report for an audit
+```
+
+A cluster that cannot be reached is shown as not checked and does not stop the others. `--policy` adds patch deadlines and accepted risks; see [audits](docs/compliance.md).
+
+### Connection
+
 Without `DATABASE_URL` or `--dsn`, pghop uses the usual `PG*` variables and `~/.pgpass`. Add `sslmode=disable` for a local server without TLS.
 
-pghop checks every database in the cluster. The role needs to connect to each one, and membership in `pg_monitor` lets it see all settings and standbys. It does not need superuser.
+pghop checks every database in the cluster. The role needs to connect to each one, and membership in `pg_monitor` lets it see all settings and standbys. It does not need superuser. Without `pg_monitor` the scan still works and says what it could not see. Scan the primary: a standby does not know its siblings.
 
 If you cannot reach the server from where you work, split the job:
 
@@ -71,10 +96,11 @@ pghop check --snapshot prod.snapshot.json       # anywhere
 
 ## Safety
 
-- Every session is read-only, with a 30 second statement timeout.
+- Every scan runs in one read-only transaction per database, with a 30 second statement timeout and a 3 second lock timeout.
+- It fixes `search_path`, so functions planted in a database cannot run with the scanning role's rights.
 - pghop prints commands. It never runs them.
 - It sends nothing anywhere. It only goes online if you point `--rules` at a URL.
-- A snapshot holds versions and the names of databases, extensions, indexes, columns, settings, replication slots, standbys and prepared transactions. It holds no table data and no setting values.
+- A snapshot holds versions and the names of databases, extensions, indexes, columns, views, functions, settings, preloaded libraries, replication slots, standbys and prepared transactions. It holds no table data and no other setting values.
 - Rules cannot carry SQL for pghop to run. They can only name checks that are compiled in.
 
 Always rehearse an upgrade on a copy. A plan is a checklist, not a guarantee.
@@ -101,7 +127,8 @@ What pghop knows is in [`rules/data`](rules/data), one file per product, and eve
 - **Loaded library.** It reads an extension's SQL version, which can differ from the library on disk.
 - **Past repairs.** If you already updated past a bug that needed a REINDEX, pghop cannot tell whether you ran it.
 - **Text sorting.** PostgreSQL 14 and older do not record a version for the database default, so pghop says it cannot tell. Indexes that sort text only inside a `WHERE` clause are not listed.
-- **Your own objects.** Views and functions that use an extension are not checked against its new version.
+- **Your own objects.** Views and functions are checked for removed system columns, by name, so a view can be listed that only looks alike. They are not checked against an extension's new version.
+- **Distributed setups.** The steps for Citus, Patroni, pglogical, Spock and CloudNativePG follow their documentation and were not run end to end.
 - **PostGIS CVEs.** Coverage is partial.
 
 ## Help

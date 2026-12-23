@@ -20,6 +20,12 @@ Unknown fields are an error, so a typo cannot silently turn a rule off. A change
 | `cves_from` | PostgreSQL only: the lowest major whose CVEs are tracked |
 | `cves_source` | default source for CVEs without their own |
 | `major_changes` | PostgreSQL only: what to handle in a major upgrade |
+| `minor_changes` | PostgreSQL only: steps that belong to a minor release |
+| `catalog` | PostgreSQL only: system columns and functions that went away (`gone`) or changed, per major |
+| `released` | version to release date; deadlines count from it |
+| `update` | `recreate` if the extension has no update path, `recreate_major` if it has none between majors |
+| `bridge` | `true` if the same version must run on both sides of a major upgrade |
+| `how` | advice that applies to every update |
 
 ## Line
 
@@ -28,6 +34,7 @@ Unknown fields are an error, so a typo cannot silently turn a rule off. A change
 - `eol`: end-of-life date, for PostgreSQL
 - `pg`: lowest and highest supported PostgreSQL major, required for extensions
 - `libs`: lowest version of a system library; `geos` is the only one pghop can read
+- `package`: the release to install, when the SQL version in `latest` does not name it
 - `breaking`: `true` keeps the line out of the main plan and offers it separately
 - `drops`: family members it no longer ships
 - `notes`: one or two sentences for the plan
@@ -41,6 +48,7 @@ Unknown fields are an error, so a typo cannot silently turn a rule off. A change
 - `cvss`, or `severity` (`low`, `medium`, `high`, `critical`)
 - `component`: `core`, `client` or `contrib`
 - `module`: the extension that must be installed for it to matter; pghop hides the CVE when it is not
+- `servers`: PostgreSQL releases that trigger the problem. pghop then updates the extension before PostgreSQL reaches them
 - `probe`: only report it when this check finds something
 - `action`: what to do after updating
 
@@ -49,6 +57,10 @@ A PostgreSQL major missing from `fixed` counts as not affected. An extension lin
 ## Major change
 
 `major` is the version it arrives in, or `0` for every major upgrade. `from` limits it to a range of old majors. `extension`, `settings` and `probe` limit it to clusters that use the thing. `level` is `blocker`, `before`, `after` or `review`.
+
+## Minor change
+
+`fixed` lists the minor releases it belongs to. `level` is `before` or `after`. `settings` and `probe` limit it.
 
 ## Probes
 

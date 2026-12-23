@@ -504,7 +504,7 @@ type conn struct {
 	db *sql.DB
 }
 
-func (c *conn) close() { _ = c.Conn.Close(); _ = c.db.Close() }
+func (c *conn) close() { _ = c.Close(); _ = c.db.Close() }
 
 func connect(ctx context.Context, dsn, dbname string) (*conn, error) {
 	full, err := withSettings(dsn, dbname)

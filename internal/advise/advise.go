@@ -798,11 +798,12 @@ func plan(s *inspect.Snapshot, r *rules.Set, exts []installed, from, to rules.Li
 					st.Phase = "after"
 				}
 			}
-			if st.Phase == "later" {
+			switch st.Phase {
+			case "later":
 				optional = append(optional, st)
-			} else if st.Phase == "after" {
+			case "after":
 				post = append(post, st)
-			} else {
+			default:
 				p.Steps = append(p.Steps, st)
 			}
 			break
