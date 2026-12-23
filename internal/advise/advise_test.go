@@ -249,3 +249,38 @@ func TestMissingRequirement(t *testing.T) {
 	})
 	want(t, ids(analyze(t, s, 16)), "dependency", true)
 }
+
+func withColl(s *inspect.Snapshot, c ...inspect.Collation) *inspect.Snapshot {
+	s.Databases[0].Collations = c
+	return s
+}
+
+func TestChangedCollation(t *testing.T) {
+	c := inspect.Collation{Name: "database default", Default: true, Recorded: "2.31", Actual: "2.39", Indexes: []string{"public.users_email_key"}}
+	r := analyze(t, withColl(snap("16.4", nil), c), 16)
+	want(t, ids(r), "collation", true)
+	got := titles(r.Plan.Steps)
+	if strings.Index(got, "Rebuild text indexes") < strings.Index(got, "Update PostgreSQL 16.4") {
+		t.Errorf("rebuild must follow the minor update:\n%s", got)
+	}
+	for _, st := range r.Plan.Steps {
+		if strings.Contains(st.Title, "Rebuild text") {
+			if last := st.Commands[len(st.Commands)-1]; last != `ALTER DATABASE "app" REFRESH COLLATION VERSION;` {
+				t.Errorf("refresh must come last, got %s", last)
+			}
+		}
+	}
+}
+
+func TestMatchingCollationOnlyMattersForMajorUpgrades(t *testing.T) {
+	c := inspect.Collation{Name: "database default", Default: true, Recorded: "2.39", Actual: "2.39", Indexes: []string{"public.i"}}
+	r := analyze(t, withColl(snap("16.16", nil), c), 16)
+	want(t, ids(r), "collation", false)
+	want(t, titles(r.Plan.Steps), "glibc", false)
+	want(t, titles(analyze(t, withColl(snap("16.16", nil), c), 18).Plan.Steps), "before: Keep the same glibc", true)
+}
+
+func TestUnrecordedCollationIsNotReportedFine(t *testing.T) {
+	c := inspect.Collation{Name: "database default", Default: true, Indexes: []string{"public.i"}}
+	want(t, strings.Join(analyze(t, withColl(snap("14.25", nil), c), 18).Notes, " "), "no text sorting version to compare for app", true)
+}

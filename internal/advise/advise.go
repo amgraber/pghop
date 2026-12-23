@@ -15,7 +15,7 @@ import (
 
 // Finding is one thing the user should know about the running cluster.
 type Finding struct {
-	Kind      string   `json:"kind"` // cve, bug, update, eol, dependency or unknown
+	Kind      string   `json:"kind"` // cve, bug, update, eol, dependency, collation or unknown
 	ID        string   `json:"id,omitempty"`
 	Product   string   `json:"product"`
 	Severity  string   `json:"severity"`
@@ -74,7 +74,7 @@ func Analyze(s *inspect.Snapshot, r *rules.Set, target int, now time.Time) (*Rep
 	exts := collect(s)
 	rep := &Report{Server: s.FullVersion, Version: s.Version}
 	rep.Findings = append(serverFindings(s, r, line, exts, now), extensionFindings(s, r, exts)...)
-	rep.Findings = append(rep.Findings, missingRequirements(s)...)
+	rep.Findings = append(append(rep.Findings, missingRequirements(s)...), collationFindings(s)...)
 	sort.SliceStable(rep.Findings, func(i, j int) bool {
 		a, b := rep.Findings[i], rep.Findings[j]
 		if Rank(a.Severity) != Rank(b.Severity) {
@@ -513,6 +513,8 @@ func plan(s *inspect.Snapshot, r *rules.Set, exts []installed, from, to rules.Li
 			p.Steps = append(p.Steps, Step{Phase: "now", Title: "Then: " + f.Title, Detail: f.Action, Objects: f.Objects, Source: f.Source})
 		}
 	}
+	// After the minor update, so an index hit by both problems is rebuilt only once.
+	p.Steps = append(p.Steps, collationSteps(s)...)
 	for _, e := range exts {
 		d := r.ForExtension(e.name)
 		if d == nil {
@@ -611,6 +613,11 @@ func plan(s *inspect.Snapshot, r *rules.Set, exts []installed, from, to rules.Li
 		}
 	}
 
+	if n := collationIndexes(s); n > 0 {
+		p.Steps = append(p.Steps, Step{Phase: "before", Title: "Keep the same glibc and ICU versions on the new server, or plan to rebuild text indexes",
+			Detail: fmt.Sprintf("%d indexes sort text with these libraries. If a version changes, rebuild them before the application reconnects. Run pghop check again after the upgrade to compare versions.", n),
+			Source: collationDocs})
+	}
 	docs := "https://www.postgresql.org/docs/current/pgupgrade.html"
 	if s.Managed != "" {
 		p.Steps = append(p.Steps, Step{Phase: "upgrade", Title: fmt.Sprintf("Upgrade to %s through %s", to.Latest, s.Managed),
@@ -669,6 +676,7 @@ func notes(s *inspect.Snapshot, r *rules.Set, exts []installed, now time.Time) [
 			out = append(out, fmt.Sprintf("WARNING: %s rules are more than 30 days old and may miss new releases and CVEs.", d.Product))
 		}
 	}
+	out = append(out, collationNotes(s)...)
 	for _, x := range s.Skipped {
 		out = append(out, "WARNING: skipped database "+x)
 	}

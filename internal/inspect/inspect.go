@@ -27,7 +27,18 @@ type Database struct {
 	Name       string              `json:"name"`
 	NonLibc    bool                `json:"non_libc,omitempty"`
 	Extensions []Extension         `json:"extensions"`
+	Collations []Collation         `json:"collations,omitempty"`
 	Probes     map[string][]string `json:"probes,omitempty"` // probe name to index names
+}
+
+// Collation is a text sort order that comes from glibc or ICU, with the indexes using it.
+// Built-in orders such as C never change, so they are left out.
+type Collation struct {
+	Name     string   `json:"name"`
+	Default  bool     `json:"default,omitempty"`  // the database's own default
+	Recorded string   `json:"recorded,omitempty"` // library version when it was created
+	Actual   string   `json:"actual,omitempty"`   // library version now
+	Indexes  []string `json:"indexes,omitempty"`
 }
 
 // Extension is one installed extension.
@@ -147,6 +158,9 @@ func database(ctx context.Context, dsn, name string) (*Database, error) {
 			return nil, err
 		}
 	}
+	if d.Collations, err = collations(ctx, db); err != nil {
+		return nil, fmt.Errorf("collations: %w", err)
+	}
 	// datlocprovider exists from PostgreSQL 15; to_jsonb keeps the query valid before that.
 	if err := db.QueryRowContext(ctx, `SELECT coalesce(to_jsonb(d)->>'datlocprovider', 'c') <> 'c'
 		FROM pg_database d WHERE datname = current_database()`).Scan(&d.NonLibc); err != nil {
@@ -162,6 +176,68 @@ func database(ctx context.Context, dsn, name string) (*Database, error) {
 		}
 	}
 	return d, nil
+}
+
+// collationQuery lists the library sort orders in use. %s reads the current version of
+// the database default, which only PostgreSQL 15 and later can report.
+const collationQuery = `
+WITH db AS (
+	SELECT coalesce(to_jsonb(d)->>'datlocprovider', 'c') AS provider, d.datcollate::text AS locale,
+		to_jsonb(d)->>'datcollversion' AS recorded, %s AS actual
+	FROM pg_database d WHERE d.datname = current_database()
+), co AS (
+	SELECT c.oid, false AS is_default, format('%%I.%%I', n.nspname, c.collname) AS name, c.collprovider::text AS provider,
+		coalesce(c.collcollate::text, '') AS locale, c.collversion AS recorded,
+		c.collisdeterministic AS deterministic
+	FROM pg_collation c JOIN pg_namespace n ON n.oid = c.collnamespace WHERE c.collprovider <> 'd'
+	UNION ALL
+	SELECT c.oid, true, 'database default', db.provider, db.locale, db.recorded, true
+	FROM pg_collation c CROSS JOIN db WHERE c.collprovider = 'd'
+), idx AS (
+	SELECT DISTINCT k.coll, format('%%I.%%I', n.nspname, c.relname) AS name
+	FROM pg_index i
+	JOIN pg_class c ON c.oid = i.indexrelid AND c.relkind = 'i'
+	JOIN pg_namespace n ON n.oid = c.relnamespace
+	JOIN pg_am am ON am.oid = c.relam
+	CROSS JOIN LATERAL unnest(i.indcollation::oid[], i.indclass::oid[]) k(coll, opc)
+	JOIN pg_opclass o ON o.oid = k.opc
+	JOIN co ON co.oid = k.coll
+	WHERE n.nspname NOT IN ('pg_catalog', 'pg_toast', 'information_schema')
+	AND (am.amname <> 'hash' OR NOT co.deterministic)
+	AND o.opcname !~ '(_pattern_ops|_trgm_ops)$'
+)
+SELECT co.name, co.is_default, coalesce(co.recorded, ''),
+	coalesce(CASE WHEN co.is_default THEN (SELECT actual FROM db) ELSE pg_collation_actual_version(co.oid) END, ''),
+	ARRAY(SELECT idx.name FROM idx WHERE idx.coll = co.oid ORDER BY 1)
+FROM co
+WHERE co.provider IN ('c', 'i')
+AND NOT (co.provider = 'c' AND co.locale ~ '^(C|POSIX)(\.|$)')
+AND (co.is_default OR EXISTS (SELECT FROM idx WHERE idx.coll = co.oid))
+ORDER BY co.is_default DESC, co.name`
+
+func collations(ctx context.Context, db *sql.DB) ([]Collation, error) {
+	var num int
+	if err := db.QueryRowContext(ctx, `SELECT current_setting('server_version_num')::int`).Scan(&num); err != nil {
+		return nil, err
+	}
+	actual := "NULL::text"
+	if num >= 150000 {
+		actual = "pg_database_collation_actual_version(d.oid)"
+	}
+	rows, err := db.QueryContext(ctx, fmt.Sprintf(collationQuery, actual))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Collation
+	for rows.Next() {
+		var c Collation
+		if err := rows.Scan(&c.Name, &c.Default, &c.Recorded, &c.Actual, pq.Array(&c.Indexes)); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
 }
 
 // libFuncs maps an extension to the function that reports each library's version.
