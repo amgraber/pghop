@@ -59,7 +59,12 @@ func Format(d *Doc) []byte {
 		for v := range d.Released {
 			vs = append(vs, v)
 		}
-		sort.Slice(vs, func(i, j int) bool { return version.Less(vs[j], vs[i]) })
+		sort.Slice(vs, func(i, j int) bool {
+			if c := version.Compare(vs[i], vs[j]); c != 0 {
+				return c > 0
+			}
+			return vs[i] < vs[j] // "4.0" and "4.0.0" are equal, and map order is random
+		})
 		for _, v := range vs {
 			fmt.Fprintf(b, "  %s: %s\n", quote(v), quote(d.Released[v]))
 		}
