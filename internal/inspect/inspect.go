@@ -219,7 +219,18 @@ var clusterProbes = map[string]string{
 		AND r.application_name <> 'pg_basebackup'`,
 	"newline_names": `SELECT quote_literal(n) FROM (SELECT datname::text FROM pg_database UNION SELECT rolname::text FROM pg_roles
 		UNION SELECT spcname::text FROM pg_tablespace) x(n) WHERE n ~ '[\r\n]'`,
-	"slots_lost":     `SELECT slot_name::text FROM pg_replication_slots s WHERE slot_type = 'logical' AND to_jsonb(s)->>'wal_status' = 'lost'`,
+	"slots_lost": `SELECT slot_name::text FROM pg_replication_slots s WHERE slot_type = 'logical' AND to_jsonb(s)->>'wal_status' = 'lost'`,
+	"custom_output_plugins": `SELECT slot_name || ' (' || plugin || ')' FROM pg_replication_slots WHERE slot_type = 'logical' AND NOT temporary
+		AND plugin NOT IN ('pgoutput', 'test_decoding')`,
+	// The setting arrived in 18.6, 17.11, 16.15, 15.19 and 14.24. Without it there is nothing to refuse.
+	// Reading it needs pg_read_all_settings.
+	"refused_output_plugins": `SELECT slot_name || ' (' || plugin || ')' FROM pg_replication_slots,
+		(SELECT CASE WHEN pg_has_role('pg_read_all_settings', 'MEMBER') THEN current_setting('output_plugin_libraries', true) END) l(list)
+		WHERE slot_type = 'logical' AND NOT temporary AND list IS NOT NULL
+		AND plugin <> ALL (SELECT btrim(x, ' "') FROM unnest(string_to_array(list, ',')) x)`,
+	"patroni_logical_slots": `SELECT slot_name::text FROM pg_replication_slots s WHERE slot_type = 'logical' AND NOT temporary
+		AND coalesce(to_jsonb(s)->>'failover', 'false') <> 'true'
+		AND EXISTS (SELECT FROM pg_stat_activity WHERE application_name ~* '^patroni')`,
 	"physical_slots": `SELECT slot_name::text FROM pg_replication_slots WHERE slot_type = 'physical' AND NOT temporary`,
 	"subscriptions":  `SELECT s.subname || ' in ' || d.datname FROM pg_subscription s JOIN pg_database d ON d.oid = s.subdbid`,
 	"subscriptions_no_origin": `SELECT s.subname || ' in ' || d.datname FROM pg_subscription s JOIN pg_database d ON d.oid = s.subdbid

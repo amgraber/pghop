@@ -230,6 +230,13 @@ bugs:
 
 # Steps that belong to installing a minor release.
 minor_changes:
+  - id: "PG-2026-08-PLUGINS"
+    fixed: ["18.6", "17.11", "16.15", "15.19", "14.24"]
+    level: "before"
+    probe: "custom_output_plugins"
+    title: "Allow your replication plugins, or logical replication stops"
+    action: "From this release the server refuses output plugins that are not listed in output_plugin_libraries. Set it to 'pgoutput, test_decoding' plus the plugins below, on standbys too. Add it after the new files are installed and before the restart: the old release does not know the setting and will not start with it."
+    source: "https://www.postgresql.org/docs/release/18.6/"
   - id: "PG-2026-11-ABI"
     fixed: ["18.7", "17.12", "16.16", "15.20", "14.25"]
     level: "before"
@@ -260,6 +267,20 @@ minor_changes:
 
 # Things to handle when an upgrade crosses into a major version.
 major_changes:
+  - major: 0
+    id: "UPG-PLUGINS"
+    level: "before"
+    probe: "custom_output_plugins"
+    title: "Allow the replication plugins on the new cluster"
+    action: "Set output_plugin_libraries on the new cluster to 'pgoutput, test_decoding' plus these. pg_upgrade --check fails without it from PostgreSQL 17 on, and before that the slots cannot be created again."
+    source: "https://www.postgresql.org/docs/release/18.6/"
+  - major: 0
+    id: "UPG-PATRONI-SLOTS"
+    level: "before"
+    probe: "patroni_logical_slots"
+    title: "Stop Patroni from dropping these logical slots"
+    action: "Patroni removes slots it does not manage while their consumer is away, and during an upgrade every consumer is away. Add them to ignore_slots with patronictl edit-config, together with any entries that are already there."
+    source: "https://patroni.readthedocs.io/en/latest/dynamic_configuration.html"
   - major: 0
     id: "UPG-BROKEN-DB"
     level: "blocker"
@@ -340,7 +361,7 @@ major_changes:
     level: "before"
     probe: "patroni"
     title: "Patroni: upgrade the primary by hand, then replace the cluster's state"
-    action: "Stop Patroni everywhere and run pg_upgrade on the primary. The new cluster has a new system identifier, so remove the old state with patronictl remove, and copy patroni.dynamic.json to the new data directory to keep the settings. Update patroni.yml, start Patroni on the primary, then empty the data directory of each standby and start it there. Check that your Patroni release supports the target: 4.0.7 for PostgreSQL 18, 4.1.6 for 19."
+    action: "Stop Patroni everywhere and run pg_upgrade on the primary. The new cluster has a new system identifier, so remove the old state with patronictl remove, and copy patroni.dynamic.json to the new data directory to keep the settings. Update patroni.yml, start Patroni on the primary, then empty the data directory of each standby and start it there. If patronictl list then shows Pending restart, run patronictl restart: until then the new cluster uses its own defaults, such as max_connections = 100. Check that your Patroni release supports the target: 4.0.7 for PostgreSQL 18, 4.1.6 for 19."
     source: "https://patroni.github.io/latest/existing_data.html"
   - major: 0
     id: "UPG-CNPG"
@@ -367,9 +388,16 @@ major_changes:
     id: "UPG-SPOCK"
     level: "before"
     extension: "spock"
-    title: "Active-active replication: upgrade one node at a time and rebuild its links"
-    action: "Move traffic away, drop the node's subscriptions, upgrade it, then add them again without copying data. Check that the replication extension can run between the two versions first."
-    source: "https://docs.pgedge.com/"
+    title: "Spock: upgrade one node at a time, and save its replication positions"
+    action: "Move traffic away and turn off DDL replication on all nodes. Run spock.sync_event() here and wait for it on every other node. Disable this node's subscriptions, then save remote_lsn for each from pg_replication_origin_status: pg_upgrade loses it. On every other node, note the settings of its subscription to this one and drop it with spock.sub_drop() while this node still runs. The other nodes keep WAL meanwhile, so check max_slot_wal_keep_size. Or build new nodes on the new version instead, if you have the space."
+    source: "https://docs.pgedge.com/spock_ext/modify/pg_upgrade_rolling_tutorial"
+  - major: 0
+    id: "UPG-SPOCK-AFTER"
+    level: "after"
+    extension: "spock"
+    title: "Spock: restore the positions before any subscription runs"
+    action: "For each saved position, create the origin with pg_replication_origin_create() if it is missing, and set it with pg_replication_origin_advance(). On the other nodes, create their subscriptions to this one again with synchronize_structure and synchronize_data set to false. Then enable this node's subscriptions with spock.sub_enable(), and wait until all of them replicate before you start on the next node."
+    source: "https://docs.pgedge.com/spock_ext/modify/pg_upgrade_rolling_tutorial"
   - major: 0
     id: "UPG-PGLOGICAL"
     level: "before"

@@ -1,0 +1,10 @@
+product: "spock"
+extension: "spock"
+how: "Update one node at a time. Nodes may run different patch releases meanwhile."
+as_of: "2026-12-24"
+coverage: "The current 5.0 release. It needs PostgreSQL built with Spock's patches, so it does not run on standard packages. No search for CVEs was made."
+
+lines:
+  - {line: "5.0", latest: "5.0.15", pg: [15, 18]}
+lines_source: "https://github.com/pgEdge/spock/blob/main/docs/spock_release_notes.md"
+

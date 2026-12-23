@@ -1,0 +1,61 @@
+# Upgrades real Patroni, Citus and Spock clusters by following pghop's plan.
+name: distributed
+on:
+  push:
+    branches: [main]
+    paths: ["test/*.sh", ".github/workflows/distributed.yml", "internal/**", "rules/data/**"]
+  schedule: [{cron: "43 3 * * 2"}]
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  patroni:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version: stable}
+      - name: Install PostgreSQL 16 and 18, etcd and Patroni
+        run: |
+          sudo apt-get update && sudo apt-get install -y postgresql-common etcd-server
+          sudo sed -i 's/^#\?create_main_cluster.*/create_main_cluster = false/' /etc/postgresql-common/createcluster.conf
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-16 postgresql-18
+          sudo systemctl stop etcd || true
+          python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install -q 'patroni[etcd3]==5.0.0' psycopg2-binary
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - run: go build -o pghop ./cmd/pghop
+      - run: |
+          etcd --data-dir "$RUNNER_TEMP/etcd" > /dev/null 2>&1 &
+          sleep 3
+          test/patroni.sh /usr/lib/postgresql/16/bin /usr/lib/postgresql/18/bin
+  source:
+    strategy: {fail-fast: false, matrix: {what: [citus, spock]}}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env: {CITUS: v14.4.1, SPOCK: v5.0.15, OLD: "17", OLD_TAG: REL_17_12, NEW: "18", NEW_TAG: REL_18_7}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version: stable}
+      - run: sudo apt-get update && sudo apt-get install -y bison flex libicu-dev libreadline-dev zlib1g-dev libssl-dev liblz4-dev libzstd-dev libkrb5-dev libjansson-dev pkg-config bc
+      - name: Build both PostgreSQL versions with ${{ matrix.what }}
+        run: |
+          mkdir "$RUNNER_TEMP/b" && cd "$RUNNER_TEMP/b"
+          case ${{ matrix.what }} in
+            citus) git clone -q --depth 1 -b "$CITUS" https://github.com/citusdata/citus ext ;;
+            spock) git clone -q --depth 1 -b "$SPOCK" https://github.com/pgEdge/spock ext ;;
+          esac
+          for x in "$OLD $OLD_TAG" "$NEW $NEW_TAG"; do
+            set -- $x
+            git clone -q --depth 1 -b "$2" https://github.com/postgres/postgres "pg$1"
+            (cd "pg$1"
+             if [ ${{ matrix.what }} = spock ]; then for p in ../ext/patches/"$1"/*.diff; do patch -p1 < "$p"; done; fi
+             ./configure -q --prefix="$RUNNER_TEMP/pg$1" --with-icu --with-openssl
+             make -s -j4 && make -s install && make -s -C contrib -j4 install) > "pg$1.log" 2>&1 || { tail -30 "pg$1.log"; exit 1; }
+            cp -r ext "ext$1"
+            (cd "ext$1"
+             if [ ${{ matrix.what }} = citus ]; then ./configure -q PG_CONFIG="$RUNNER_TEMP/pg$1/bin/pg_config" --without-libcurl; fi
+             make -j4 PG_CONFIG="$RUNNER_TEMP/pg$1/bin/pg_config" && make install PG_CONFIG="$RUNNER_TEMP/pg$1/bin/pg_config") > "ext$1.log" 2>&1 || { tail -30 "ext$1.log"; exit 1; }
+          done
+      - run: go build -o pghop ./cmd/pghop
+      - run: test/${{ matrix.what }}.sh "$RUNNER_TEMP/pg$OLD/bin" "$RUNNER_TEMP/pg$NEW/bin"

@@ -390,6 +390,19 @@ func TestNovemberMinorNeedsRebuiltExtensions(t *testing.T) {
 	want(t, titles(analyze(t, snap("17.12", nil, "vector@0.8.7"), 17).Plan.Steps), "Get extension packages rebuilt", false)
 }
 
+// The August 2026 minor releases refuse wal2json and other plugins until they are listed.
+func TestOutputPluginsAreAllowedBeforeTheMinorUpdate(t *testing.T) {
+	s := snap("16.14", nil)
+	s.Probes = map[string][]string{"custom_output_plugins": {"cdc (wal2json)"}}
+	ordered(t, titles(analyze(t, s, 16).Plan.Steps), "Allow your replication plugins", "Update PostgreSQL 16.14")
+	s.Version = "16.16"
+	want(t, titles(analyze(t, s, 16).Plan.Steps), "Allow your replication plugins", false)
+	want(t, titles(analyze(t, s, 18).Plan.Steps), "Allow the replication plugins on the new cluster", true)
+	want(t, ids(analyze(t, s, 16)), "PG-2026-08-PLUGINS", false)
+	s.Probes["refused_output_plugins"] = []string{"cdc (wal2json)"}
+	want(t, ids(analyze(t, s, 16)), "PG-2026-08-PLUGINSbug", true)
+}
+
 func TestReplicationSetups(t *testing.T) {
 	s := snap("16.16", nil, "citus@13.6-1")
 	s.Probes = map[string][]string{"patroni": {"Patroni heartbeat"}, "subscriptions": {"sub in app"}, "origins": {"spk_x"}, "pgbackrest": {"x"},

@@ -155,7 +155,7 @@ var Probes = map[string]bool{
 	"trgm_index": true, "invalid_indexes": true, "encoding_conversions": true, "postfix_operators": true, "old_polymorphics": true,
 	"many_objects": true, "large_objects": true, "subscriptions": true, "subscriptions_not_ready": true, "subscriptions_no_origin": true,
 	"origins": true, "slots_lost": true, "physical_slots": true, "patroni": true, "cloudnativepg": true, "pgbackrest": true, "wal_archiving": true,
-	"broken_databases": true, "tablespaces": true, "install_user": true, "build_sizes": true, "mule_databases": true, "alter_system": true, "extension_views": true, "partition_no_inherit": true, "third_party": true, "postgis_topology": true, "pg_partman_bgw": true,
+	"broken_databases": true, "tablespaces": true, "install_user": true, "build_sizes": true, "mule_databases": true, "alter_system": true, "extension_views": true, "partition_no_inherit": true, "third_party": true, "custom_output_plugins": true, "patroni_logical_slots": true, "postgis_topology": true, "pg_partman_bgw": true,
 }
 
 // Libs are the system libraries whose version pghop can read from the server.

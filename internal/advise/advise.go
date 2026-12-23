@@ -462,6 +462,12 @@ func serverFindings(s *inspect.Snapshot, r *rules.Set, line rules.Line, exts []i
 		out = append(out, Finding{Kind: "update", Product: "PostgreSQL", Severity: "low", Installed: s.Version, FixedIn: line.Latest,
 			Title: "A newer minor release is available", Source: pg.LinesSource})
 	}
+	if objs := s.Probes["refused_output_plugins"]; len(objs) > 0 {
+		out = append(out, Finding{Kind: "bug", ID: "PG-2026-08-PLUGINS", Product: "PostgreSQL", Severity: "high", Installed: s.Version, Objects: objs,
+			Title:  "The server refuses the output plugins of these replication slots, so their consumers cannot read",
+			Action: "Add the plugins to output_plugin_libraries, for example 'pgoutput, test_decoding, wal2json', and reload. WAL piles up until then.",
+			Source: "https://www.postgresql.org/docs/release/18.6/"})
+	}
 	for _, a := range pg.CVEs {
 		if a.Module != "" && !has(exts, a.Module) {
 			continue

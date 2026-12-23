@@ -37,11 +37,11 @@ It covers:
 - **Blockers:** prepared transactions, unsupported column types, removed extensions and more
 - **Order:** extensions that must be updated before PostgreSQL, even for a minor release
 - **Your own objects:** views and functions that use system columns the new version removed
-- **Replication:** slots, subscriptions, standbys, and steps for Patroni, Citus, pglogical and CloudNativePG
+- **Replication:** slots, subscriptions, standbys, and steps for Patroni, Citus, Spock, pglogical and CloudNativePG
 - **Side effects:** backups, removed settings, planner statistics
 - **Text sorting:** indexes that a glibc or ICU change may have broken
 
-It has rules for PostgreSQL 14 to 19, pgvector, PostGIS, TimescaleDB, Citus, pg_cron, pg_partman, pg_repack, pgaudit, hypopg and pgRouting. It also plans the way out of 12 and 13, but does not list their CVEs. Any other extension is reported as unknown, never as fine.
+It has rules for PostgreSQL 14 to 19, pgvector, PostGIS, TimescaleDB, Citus, pg_cron, pg_partman, pg_repack, pgaudit, hypopg, pgRouting and Spock. It also plans the way out of 12 and 13, but does not list their CVEs. Any other extension is reported as unknown, never as fine.
 
 [Failures people reported](docs/real-failures.md) shows which real incidents it was tested against, and which it was not.
 
@@ -128,7 +128,7 @@ What pghop knows is in [`rules/data`](rules/data), one file per product, and eve
 - **Past repairs.** If you already updated past a bug that needed a REINDEX, pghop cannot tell whether you ran it.
 - **Text sorting.** PostgreSQL 14 and older do not record a version for the database default, so pghop says it cannot tell. Indexes that sort text only inside a `WHERE` clause are not listed.
 - **Your own objects.** Views and functions are checked for removed system columns, by name, so a view can be listed that only looks alike. They are not checked against an extension's new version.
-- **Distributed setups.** The steps for Citus, Patroni, pglogical, Spock and CloudNativePG follow their documentation and were not run end to end.
+- **Distributed setups.** Patroni, Citus and Spock upgrades are run for real in CI. The steps for pglogical and CloudNativePG follow their documentation only. pghop looks at one node, so run it on each.
 - **PostGIS CVEs.** Coverage is partial.
 
 ## Help
