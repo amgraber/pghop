@@ -3,9 +3,22 @@ extension: "pg_repack"
 update: "recreate"
 how: "The pg_repack program must have the same version as the extension. No repack may be running."
 as_of: "2026-12-23"
-coverage: "Releases and PostgreSQL support only. No CVE record was found for pg_repack itself."
+coverage: "Releases, PostgreSQL support, and two bugs from the release notes. No CVE record was found for pg_repack itself."
 
 lines:
   - {line: "1.5", latest: "1.5.3", pg: [12, 18]}
 lines_source: "https://github.com/reorg/pg_repack/blob/ver_1.5.3/doc/pg_repack.rst"
+
+# Known bugs that are not CVEs. "probe" names a check compiled into pghop, never SQL.
+bugs:
+  - id: "REPACK-368"
+    severity: "high"
+    fixed: ["1.5.0"]
+    title: "Possible SQL injection"
+    source: "https://github.com/reorg/pg_repack/issues/368"
+  - id: "REPACK-377"
+    severity: "medium"
+    fixed: ["1.5.1"]
+    title: "Repacking swaps a table's transaction age and visibility figures wrongly"
+    source: "https://github.com/reorg/pg_repack/issues/377"
 

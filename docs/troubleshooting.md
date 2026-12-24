@@ -36,6 +36,18 @@ A newer package is installed, but the database still uses the old version of the
 
 ## Results
 
+**`could not access file "$libdir/timescaledb-2.17.1"`**
+The TimescaleDB package was replaced, and the old library went with it. No session in that database works until the extension is updated too, including pg_cron's. Finish it with `psql -X -d yourdb -c 'ALTER EXTENSION timescaledb UPDATE'`. The `-X` matters: it must be the first command of the session.
+
+**"Check that your package is 1.6.8, which SQL version 1.6 does not show"**
+pg_cron and older Citus releases keep the same SQL version across packages, so a bug may or may not apply to you. Look up the package, for example with `dpkg -l | grep postgresql`. With `pghop together --pg 16 pg_cron@1.6.4` you see what applies to it.
+
+**"timescaledb itself is affected"**
+One of the extension's own tables stops `pg_upgrade`. Never change it by hand. Update the extension, then run pghop check again.
+
+**"pghop's CI has not upgraded exactly these together"**
+The releases should work together according to each project, but no [test](tested-combinations.md) covered your whole set. Rehearse on a copy.
+
 **A CVE is listed, but my distribution fixed it**
 Distributions sometimes fix a problem without changing the version number, and pghop only sees the version. Check your vendor's advisory, then [accept the finding](compliance.md#policy-file) with that as the reason.
 

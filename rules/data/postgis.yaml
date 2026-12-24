@@ -5,7 +5,7 @@ as_of: "2026-12-23"
 coverage: "Five CVEs found by hand, so expect gaps. Fixed versions on the 3.4 to 3.6 branches were matched from PostGIS release notes, not from the CVE records."
 
 lines:
-  - {line: "3.7", latest: "3.7.1", pg: [14, 19], libs: {geos: "3.10"}, drops: ["address_standardizer", "address_standardizer_data_us"], notes: "address_standardizer moved to its own project."}
+  - {line: "3.7", latest: "3.7.1", pg: [14, 19], libs: {geos: "3.10"}, drops: ["address_standardizer", "address_standardizer_data_us"]}
   - {line: "3.6", latest: "3.6.5", pg: [12, 18], libs: {geos: "3.8"}}
   - {line: "3.5", latest: "3.5.8", pg: [12, 18], libs: {geos: "3.8"}}
   - {line: "3.4", latest: "3.4.7", pg: [12, 17], libs: {geos: "3.6"}}
@@ -55,6 +55,27 @@ bugs:
     probe: "geography"
     action: "After updating, REINDEX geography indexes. Stored shapes touching 180 degrees or a pole need an extra UPDATE first; see the release notes."
     source: "https://github.com/postgis/postgis/blob/stable-3.7/NEWS"
+  - id: "POSTGIS-6130"
+    severity: "medium"
+    fixed: ["3.7.1", "3.6.5", "3.5.8", "3.4.7"]
+    title: "Geography distances and intersections can be wrong for nearly opposite points and small gaps between arcs"
+    probe: "geography"
+    action: "After updating, recompute stored results of ST_Distance, ST_DWithin and similar functions, and rebuild expression and partial indexes that use them. Plain geography indexes are fine."
+    source: "https://github.com/postgis/postgis/blob/stable-3.7/NEWS"
+  - id: "POSTGIS-PGAUDIT"
+    severity: "low"
+    fixed: ["3.5.0"]
+    with: ["pgaudit"]
+    title: "CREATE EXTENSION postgis, and so restoring a dump, stops while pgaudit.log is on"
+    action: "Run SET pgaudit.log = 'none' in that session."
+    source: "https://github.com/postgis/postgis/blob/stable-3.4/postgis/postgis.sql.in"
+  - id: "POSTGIS-GT-837"
+    severity: "medium"
+    fixed: ["3.7.1", "3.6.5", "3.5.8", "3.4.7"]
+    title: "SP-GiST indexes on geometry can return wrong results for empty shapes, NaN and mixed dimensions"
+    probe: "spgist_postgis"
+    action: "After updating, REINDEX them. The release notes do not say whether it is required."
+    source: "https://github.com/postgis/postgis/blob/stable-3.4/NEWS"
 
 cves:
   - {id: "CVE-2026-144605", cvss: 4.3, component: "contrib", module: "postgis_raster", fixed: ["3.7.1"], title: "ST_Reclass can read past the end of a string", source: "https://www.cve.org/CVERecord?id=CVE-2026-144605"}

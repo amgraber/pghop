@@ -11,7 +11,7 @@ Checks one cluster and prints a plan.
 | `--fleet FILE` | check many clusters, one line each |
 | `--parallel N` | clusters to check at once, default 8 |
 | `--target N` | plan for this major version |
-| `--all` | list every CVE, not only the worst five |
+| `--all` | list every CVE: all of the extensions, and those of PostgreSQL itself |
 | `--format` | `text`, `json`, `markdown` (audit report) or `prometheus` |
 | `--policy FILE` | patch deadlines and accepted risks, see [audits](compliance.md) |
 | `--fail-on SEVERITY` | exit 1 at `low`, `medium`, `high` or `critical` and above |
@@ -32,6 +32,22 @@ clusters:
 ```
 
 `${NAME}` comes from the environment. A snapshot path is relative to this file.
+
+## pghop together
+
+Answers which releases work together for a list of extensions, without a database.
+
+```sh
+pghop together --pg 16 postgis@3.4.2 timescaledb@2.17.2 pgaudit pgvector
+```
+
+| Option | Meaning |
+|---|---|
+| `--pg N` | the PostgreSQL major you run; required |
+| `--format` | `text` or `json` |
+| `--rules URL` | where the rules come from |
+
+Name an extension as PostgreSQL does, or `pgvector`. With `@version` pghop also lists known problems of that version. It prints an order for `shared_preload_libraries` that suits them all. It cannot see your data or settings, so use `check` for a plan.
 
 ## pghop snapshot
 

@@ -1,22 +1,22 @@
 # Supported extensions
 
-<!-- Written by: go test ./rules -run ExtensionsPage -update -->
+<!-- Written by: go test ./rules -run Page -update -->
 
 pghop knows the releases, supported PostgreSQL versions and upgrade steps of these 11 extensions.
 
 | Extension | Name in PostgreSQL | Newest release | PostgreSQL versions | CVEs known | Bugs known |
 |---|---|---|---|---|---|
-| [citus](#citus) | `citus` | 15.0.0 | 14 to 19 | 0 | 1 |
-| [hypopg](#hypopg) | `hypopg` | 1.4.6 | 12 to 19 | 0 | 0 |
-| [pg_cron](#pg_cron) | `pg_cron` | 1.6.8 | 12 to 19 | 0 | 0 |
-| [pg_partman](#pg_partman) | `pg_partman` | 5.5.1 | 12 to 19 | 7 | 1 |
-| [pg_repack](#pg_repack) | `pg_repack` | 1.5.3 | 12 to 18 | 0 | 0 |
+| [citus](#citus) | `citus` | 15.0.0 | 14 to 19 | 0 | 2 |
+| [hypopg](#hypopg) | `hypopg` | 1.4.6 | 12 to 19 | 0 | 2 |
+| [pg_cron](#pg_cron) | `pg_cron` | 1.6.8 | 12 to 19 | 0 | 6 |
+| [pg_partman](#pg_partman) | `pg_partman` | 5.5.1 | 12 to 19 | 7 | 3 |
+| [pg_repack](#pg_repack) | `pg_repack` | 1.5.3 | 12 to 18 | 0 | 2 |
 | [pgaudit](#pgaudit) | `pgaudit` | 19.0 | 12 to 19 | 0 | 1 |
-| [pgrouting](#pgrouting) | `pgrouting` | 4.1.0 | 13 to 18 | 1 | 0 |
-| [pgvector](#pgvector) | `vector` | 1.0.0 | 12 to 19 | 3 | 1 |
-| [postgis](#postgis) | `postgis` | 3.7.1 | 12 to 19 | 5 | 2 |
-| [spock](#spock) | `spock` | 5.0.15 | 15 to 18 | 0 | 0 |
-| [timescaledb](#timescaledb) | `timescaledb` | 2.32.3 | 13 to 18 | 7 | 1 |
+| [pgrouting](#pgrouting) | `pgrouting` | 4.1.0 | 13 to 18 | 1 | 5 |
+| [pgvector](#pgvector) | `vector` | 1.0.0 | 12 to 19 | 3 | 2 |
+| [postgis](#postgis) | `postgis` | 3.7.1 | 12 to 19 | 5 | 5 |
+| [spock](#spock) | `spock` | 5.0.15 | 15 to 18 | 0 | 2 |
+| [timescaledb](#timescaledb) | `timescaledb` | 2.32.3 | 13 to 18 | 7 | 8 |
 
 The PostgreSQL versions are for all listed releases together; the details show each one. 0 CVEs means none are recorded in the rules, not that the extension is free of them. What was searched is listed below.
 
@@ -51,7 +51,7 @@ Coverage: Current release of each major line. The SQL version of 12.1 does not s
 |---|---|
 | 1.4.6 | 12 to 19 |
 
-Coverage: Releases and PostgreSQL support only. No CVE record was found. Rules from 2026-12-23. [Source](https://github.com/HypoPG/hypopg/releases)
+Coverage: Releases, PostgreSQL support and the bugs in its changelog from 1.4.5 on that matter most. No CVE record was found. Rules from 2026-12-23. [Source](https://github.com/HypoPG/hypopg/releases)
 
 ### pg_cron
 
@@ -59,7 +59,7 @@ Coverage: Releases and PostgreSQL support only. No CVE record was found. Rules f
 |---|---|
 | 1.6.8 | 12 to 19 |
 
-Coverage: Releases and PostgreSQL support only. The SQL version is 1.6 for every 1.6.x package, so pghop cannot tell which one is installed. No CVE record was found. Rules from 2026-12-23. [Source](https://github.com/citusdata/pg_cron/blob/main/CHANGELOG.md)
+Coverage: Releases, PostgreSQL support, and the bugs in its changelog from 1.6.0 on that matter most. The SQL version is 1.6 for every 1.6.x package. pghop recognizes 1.6.8 and later by a setting, and lists what applies to older ones. No CVE record was found. Rules from 2026-12-23. [Source](https://github.com/citusdata/pg_cron/blob/main/CHANGELOG.md)
 
 ### pg_partman
 
@@ -76,7 +76,7 @@ Coverage: The current 5.x and 4.x releases, the CVE records of September 2026, a
 |---|---|
 | 1.5.3 | 12 to 18 |
 
-Coverage: Releases and PostgreSQL support only. No CVE record was found for pg_repack itself. Rules from 2026-12-23. [Source](https://github.com/reorg/pg_repack/blob/ver_1.5.3/doc/pg_repack.rst)
+Coverage: Releases, PostgreSQL support, and two bugs from the release notes. No CVE record was found for pg_repack itself. Rules from 2026-12-23. [Source](https://github.com/reorg/pg_repack/blob/ver_1.5.3/doc/pg_repack.rst)
 
 ### pgaudit
 
@@ -100,7 +100,7 @@ Coverage: One release line per PostgreSQL major. No CVE names pgaudit itself; di
 | 4.1.0 | 14 to 18 |
 | 3.8.0 | 13 to 18 |
 
-Coverage: The current 4.x and 3.x releases and the CVE records of December 2026. Support for PostgreSQL 19 is not documented. Rules from 2026-12-23. [Source](https://github.com/pgRouting/pgrouting/blob/v4.1.0/NEWS.md)
+Coverage: The current 4.x and 3.x releases, the CVE records of December 2026, and the bugs in its release notes from 3.7.1 on. Support for PostgreSQL 19 is not documented. Rules from 2026-12-23. [Source](https://github.com/pgRouting/pgrouting/blob/v4.1.0/NEWS.md)
 
 ### pgvector
 

@@ -51,13 +51,24 @@ Read the report from the top:
 ```text
 PostgreSQL 16.2
 
-CVES: 87
-   8.8  CVE-2026-120151   PostgreSQL: plpgsql record-field type confusion allows code execution (fixed in 16.16)
-  ... and 82 more (use --all)
+YOUR EXTENSIONS TOGETHER
+  It has a release for PostgreSQL 19. The release to be on, for each version:
+
+            installed  PG 16 (now)  PG 17  PG 18  PG 19
+    vector  0.7.0      0.8.7        0.8.7  0.8.7  0.8.7
+
+PROBLEMS IN YOUR EXTENSIONS
+  [high 8.8] vector: CVE-2026-103484, Buffer overflow in IVFFlat index build (fixed in 0.8.7)
+  ...
+
+POSTGRESQL ITSELF
+  84 known CVEs, all fixed in 16.16. The worst is CVE-2026-120151 (8.8). --all lists them.
+  ...
 ```
 
-- **CVES** lists the known vulnerabilities in the versions you run, worst first.
-- **OTHER FINDINGS** holds known bugs and available updates.
+- **YOUR EXTENSIONS TOGETHER** shows the release to be on for each PostgreSQL version. This lab has one extension. The table gets interesting with several, see the [tested combinations](tested-combinations.md).
+- **PROBLEMS IN YOUR EXTENSIONS** lists CVEs, bugs and wrong load orders, worst first.
+- **POSTGRESQL ITSELF** sums up the server.
 - **PLAN** is the way to the newest version that all your extensions support. Do the steps in order.
 
 The part to look at first is **RESOLVE FIRST**:
@@ -113,7 +124,7 @@ docker exec pghop-lab psql -U postgres -c "REINDEX INDEX CONCURRENTLY docs_searc
 pghop check
 ```
 
-From 87 CVEs, 3 are left, all in pgvector. The plan is shorter too.
+The server's CVEs are gone. What is left concerns pgvector. The plan is shorter too.
 
 ## 6. Update the extension
 

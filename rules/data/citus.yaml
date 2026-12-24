@@ -2,6 +2,7 @@ product: "citus"
 extension: "citus"
 how: "Install the package on every node, restart them all, then update the coordinator and the workers. On 12.1, use at least 12.1.18 with the November 2026 PostgreSQL releases."
 bridge: true
+preload: {library: "citus", first: true, why: "Citus must be loaded first, otherwise the server does not start.", source: "https://github.com/citusdata/citus/blob/v15.0.0/src/backend/distributed/shared_library_init.c"}
 as_of: "2026-12-23"
 coverage: "Current release of each major line. The SQL version of 12.1 does not show the patch release. No CVE record was found."
 
@@ -22,4 +23,10 @@ bugs:
     title: "Some distributed queries fail to plan on the November 2026 PostgreSQL releases"
     action: "Update Citus."
     source: "https://github.com/citusdata/citus/pull/8975"
+  - id: "CITUS-7659"
+    severity: "high"
+    fixed: ["13.0"]
+    title: "MERGE between tables that are distributed differently can write wrong data"
+    action: "Update Citus. Check tables that were filled by such a MERGE."
+    source: "https://github.com/citusdata/citus/pull/7659"
 

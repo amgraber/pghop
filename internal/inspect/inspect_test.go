@@ -3,6 +3,7 @@ package inspect
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -214,4 +215,14 @@ func mustDSN(t *testing.T, dsn, db string) string {
 		t.Fatal(err)
 	}
 	return s
+}
+
+func TestReplacedLibraryIsExplained(t *testing.T) {
+	err := explain(errors.New(`connect: pq: could not access file "$libdir/timescaledb-2.17.1": No such file or directory`))
+	if !strings.Contains(err.Error(), "ALTER EXTENSION timescaledb UPDATE") || !strings.Contains(err.Error(), "2.17.1 is gone") {
+		t.Errorf("got %v", err)
+	}
+	if other := errors.New("no route to host"); !errors.Is(explain(other), other) || explain(other).Error() != other.Error() {
+		t.Error("other errors must stay as they are")
+	}
 }

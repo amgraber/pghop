@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -39,6 +40,7 @@ type Snapshot struct {
 	Standby   bool     `json:"standby,omitempty"` // scanned a standby, which cannot see its siblings
 	Limited   bool     `json:"limited,omitempty"` // the role lacks pg_monitor, so some views were partly empty
 	Preload   []string `json:"preload,omitempty"` // shared_preload_libraries
+	Offline   bool     `json:"-"`                 // made up from a list of names, not read from a server
 }
 
 // Database holds one database's extensions and probe hits.
@@ -78,6 +80,8 @@ type Extension struct {
 	Requires []string `json:"requires,omitempty"`
 	// AvailableRequires lists what the Available version needs, installed or not.
 	AvailableRequires []string `json:"available_requires,omitempty"`
+	// Package is the installed release when Version does not name it. "1.6.8+" means at least that.
+	Package string `json:"package,omitempty"`
 	// Libs holds system library versions the extension reports, such as geos.
 	Libs map[string]string `json:"libs,omitempty"`
 }
@@ -95,6 +99,7 @@ var indexProbes = map[string]string{
 	"fuzzystrmatch_index": `def.txt ~* '(metaphone|soundex|difference)\('`,
 	"hnsw":                `am.amname = 'hnsw'`,
 	"geography":           `o.opcname ~ 'geography'`,
+	"spgist_postgis":      `am.amname = 'spgist' AND o.opcname ~ 'geometry|geography'`,
 	"gist":                `am.amname = 'gist'`,
 	"brin":                `am.amname = 'brin'`,
 	"btree_interval":      `am.amname = 'btree' AND a.atttypid = 'interval'::regtype`,
@@ -124,7 +129,9 @@ var objectProbes = map[string]string{
 		UNION SELECT o.oid::regoperator::text FROM pg_operator o JOIN pg_proc f ON f.oid = o.oprcode
 		WHERE o.oid >= 16384 AND o.oprleft IN ('anyarray'::regtype, 'anyelement'::regtype) AND ` + polymorphic,
 	"postgis_topology": `SELECT 'version ' || extversion FROM pg_extension WHERE extname = 'postgis_topology'`,
-	"many_objects":     `SELECT count(*) || ' tables, indexes and other relations' FROM pg_class HAVING count(*) > 50000`,
+	"hypercore_tables": `SELECT format('%I.%I', n.nspname, c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		JOIN pg_am am ON am.oid = c.relam WHERE am.amname = 'hypercore'`,
+	"many_objects": `SELECT count(*) || ' tables, indexes and other relations' FROM pg_class HAVING count(*) > 50000`,
 	"large_objects": `SELECT CASE count(*) WHEN 1000000 THEN 'at least ' ELSE '' END || count(*) || ' large objects'
 		FROM (SELECT FROM pg_largeobject_metadata LIMIT 1000000) x HAVING count(*) > 10000`,
 	"subscriptions_not_ready": `SELECT srrelid::regclass::text FROM pg_subscription_rel WHERE srsubstate NOT IN ('i', 'r')`,
@@ -250,6 +257,9 @@ var clusterProbes = map[string]string{
 	"alter_system":   `SELECT name FROM pg_settings WHERE sourcefile LIKE '%postgresql.auto.conf'`,
 }
 
+// PartOf marks an object that belongs to an extension, so nobody is told to change it by hand.
+const PartOf = ", part of the extension "
+
 // typeColumns finds stored columns of a type, also through domains, arrays, ranges and
 // composite types, the way pg_upgrade does.
 func typeColumns(names string) string {
@@ -266,7 +276,9 @@ WITH RECURSIVE oids AS (
 		UNION ALL SELECT t.oid FROM pg_type t, pg_range r, x WHERE t.typtype = 'r' AND r.rngtypid = t.oid AND r.rngsubtype = x.oid
 	) y
 )
-SELECT format('%I.%I.%I', n.nspname, c.relname, a.attname)
+SELECT format('%I.%I.%I', n.nspname, c.relname, a.attname) || coalesce((SELECT '` + PartOf + `' || x.extname FROM pg_depend d
+	JOIN pg_extension x ON x.oid = d.refobjid WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid
+	AND d.refclassid = 'pg_extension'::regclass AND d.deptype = 'e' LIMIT 1), '')
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_attribute a ON a.attrelid = c.oid
 WHERE NOT a.attisdropped AND a.atttypid IN (SELECT oid FROM oids) AND c.relkind IN ('r', 'm', 'i')
 AND n.nspname !~ '^pg_(toast_)?temp_' AND n.nspname NOT IN ('pg_catalog', 'information_schema')`
@@ -295,7 +307,7 @@ const about = `SELECT current_setting('server_version_num')::int, version(), cur
 func Cluster(ctx context.Context, dsn string) (*Snapshot, error) {
 	c, err := connect(ctx, dsn, "")
 	if err != nil {
-		return nil, err
+		return nil, explain(err)
 	}
 	defer c.close()
 	var num int
@@ -310,7 +322,7 @@ func Cluster(ctx context.Context, dsn string) (*Snapshot, error) {
 		}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("connect: %w", err)
+		return nil, explain(fmt.Errorf("connect: %w", err))
 	}
 	if num < 120000 {
 		return nil, fmt.Errorf("PostgreSQL 12 or later is required, found %d", num)
@@ -347,7 +359,7 @@ func Cluster(ctx context.Context, dsn string) (*Snapshot, error) {
 	}
 	for i, n := range names {
 		if errs[i] != nil {
-			s.Skipped = append(s.Skipped, fmt.Sprintf("%s: %v", n, errs[i]))
+			s.Skipped = append(s.Skipped, fmt.Sprintf("%s: %v", n, explain(errs[i])))
 			continue
 		}
 		s.Databases = append(s.Databases, *found[i])
@@ -427,6 +439,11 @@ func database(ctx context.Context, dsn, name string, num int) (*Database, []stri
 	}}})...)
 	for i := range d.Extensions {
 		e := &d.Extensions[i]
+		if q := packageHints[e.Name]; q != "" {
+			if err := c.QueryRowContext(ctx, q).Scan(&e.Package); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				_ = c.begin(ctx)
+			}
+		}
 		for lib := range libFuncs[e.Name] {
 			call := libs[[2]string{e.Name, lib}]
 			if call == "" {
@@ -437,7 +454,9 @@ func database(ctx context.Context, dsn, name string, num int) (*Database, []stri
 				_ = c.begin(ctx) // a broken library must not stop the scan; the version stays unknown
 				continue
 			}
-			if v.Valid {
+			if lib == ownPackage { // "Citus 12.1.18 on x86_64-pc-linux-gnu, ..."
+				e.Package = releaseRE.FindString(v.String)
+			} else if v.Valid {
 				if e.Libs == nil {
 					e.Libs = map[string]string{}
 				}
@@ -491,7 +510,17 @@ AND (co.is_default OR used.names IS NOT NULL)
 ORDER BY co.is_default DESC, co.name`
 
 // libFuncs maps an extension to the function that reports each library's version.
-var libFuncs = map[string]map[string]string{"postgis": {"geos": "postgis_geos_version"}}
+var libFuncs = map[string]map[string]string{"postgis": {"geos": "postgis_geos_version"}, "citus": {ownPackage: "citus_version"}}
+
+// ownPackage stands for the extension's own release instead of a library's.
+const ownPackage = "package"
+
+// packageHints recognize a release by something that only it and later ones have.
+var packageHints = map[string]string{
+	"pg_cron": `SELECT '1.6.8+' FROM pg_settings WHERE name = 'cron.match_dom_and_dow'`,
+}
+
+var releaseRE = regexp.MustCompile(`[0-9]+(\.[0-9]+)+`)
 
 // libQuery finds those functions. It only accepts one that belongs to the extension, never a lookalike.
 func libQuery() string {
@@ -516,6 +545,18 @@ type conn struct {
 }
 
 func (c *conn) close() { _ = c.Close(); _ = c.db.Close() }
+
+var goneLibrary = regexp.MustCompile(`could not access file "\$libdir/([a-z_]+)-([0-9][0-9.]*)"`)
+
+// explain adds what to do when an extension's library was replaced under a running database.
+func explain(err error) error {
+	m := goneLibrary.FindStringSubmatch(err.Error())
+	if m == nil {
+		return err
+	}
+	return fmt.Errorf("%w\nThe package of %[2]s was updated and version %[3]s is gone, so no session in this database works. "+
+		"Finish the update with: psql -X -c 'ALTER EXTENSION %[2]s UPDATE'", err, m[1], m[2])
+}
 
 func connect(ctx context.Context, dsn, dbname string) (*conn, error) {
 	full, err := withSettings(dsn, dbname)

@@ -2,6 +2,7 @@ product: "pgaudit"
 extension: "pgaudit"
 update: "recreate_major"
 how: "Note your pgaudit settings first: SHOW ALL does not list those set per role or database."
+preload: {library: "pgaudit"}
 as_of: "2026-12-23"
 coverage: "One release line per PostgreSQL major. No CVE names pgaudit itself; distributions list it because they ship it with PostgreSQL."
 

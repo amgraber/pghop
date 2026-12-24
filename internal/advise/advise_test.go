@@ -426,3 +426,221 @@ func TestLimitedScansSaySo(t *testing.T) {
 		want(t, got, w, true)
 	}
 }
+
+func cells(t *Together, name string) string {
+	var o []string
+	for _, r := range t.Rows {
+		if r.Name == name {
+			for _, f := range r.Fits {
+				c := f.Release
+				if c == "" {
+					c = "none"
+				}
+				if f.During {
+					c += "*"
+				}
+				if f.Via > 0 {
+					c += " via"
+				}
+				o = append(o, c)
+			}
+		}
+	}
+	return strings.Join(o, " ")
+}
+
+func TestTogether(t *testing.T) {
+	r := analyze(t, snap("16.16", nil, "timescaledb@2.17.2", "pgaudit@16.0", "vector@0.7.0", "pgcrypto@1.3", "homemade@1.0"), 18)
+	g := r.Together
+	for name, want := range map[string]string{
+		"timescaledb": "2.32.3 2.32.3 2.32.3 none", "pgaudit": "16.2 17.2* 18.1* 19.0*", "vector": "0.8.7 0.8.7 0.8.7 0.8.7",
+	} {
+		if got := cells(g, name); got != want {
+			t.Errorf("%s: got %s, want %s", name, got, want)
+		}
+	}
+	if g.Highest != 18 || len(g.Holding) != 1 || g.Holding[0].Extension != "timescaledb" || g.Bundled != 1 || strings.Join(g.Unknown, "") != "homemade" || g.Tested != nil {
+		t.Errorf("got %+v", g)
+	}
+	// The table and the plan must name the same releases.
+	want(t, titles(r.Plan.Steps), "Update timescaledb 2.17.2 to 2.32.3", true)
+	want(t, titles(r.Plan.Steps), "Update vector 0.7.0 to 0.8.7", true)
+}
+
+func TestTogetherShowsTheStopInBetween(t *testing.T) {
+	g := analyze(t, snap("14.25", nil, "timescaledb@2.13.0", "postgis@3.4.2"), 18).Together
+	if got := cells(g, "timescaledb"); !strings.HasSuffix(got, "2.32.3 via none") {
+		t.Errorf("got %s", got)
+	}
+	if g.Highest != 18 {
+		t.Errorf("highest is %d", g.Highest)
+	}
+}
+
+func TestLoadOrder(t *testing.T) {
+	s := snap("16.16", nil, "timescaledb@2.32.3", "pgaudit@16.2", "citus@12.1-1")
+	s.Preload = []string{"pg_stat_statements", "pgaudit", "timescaledb", "citus"}
+	r := analyze(t, s, 16)
+	if got := strings.Join(r.Together.Preload, " "); got != "citus pg_stat_statements timescaledb pgaudit" {
+		t.Errorf("got %s", got)
+	}
+	want(t, ids(r), "ORDER-timescaledb-pgauditorder", true)
+	s.Preload = r.Together.Preload
+	want(t, ids(analyze(t, s, 16)), "ORDER-", false)
+}
+
+func TestBugsBetweenTwoExtensions(t *testing.T) {
+	want(t, ids(analyze(t, snap("16.16", nil, "timescaledb@2.30.3"), 16)), "TS-10418", false)
+	want(t, ids(analyze(t, snap("16.16", nil, "timescaledb@2.30.3", "pgaudit@16.2"), 16)), "TS-10418", true)
+	want(t, ids(analyze(t, snap("16.16", nil, "timescaledb@2.31.2", "pgaudit@16.2"), 16)), "TS-10418", false)
+}
+
+func TestStepsForPassingAVersion(t *testing.T) {
+	bgw := func(e string) *inspect.Snapshot {
+		s := snap("16.16", nil, e)
+		s.Probes = map[string][]string{"pg_partman_bgw": {"pg_partman_bgw is preloaded"}}
+		return s
+	}
+	old := titles(analyze(t, bgw("pg_partman@4.7.4"), 16).Plan.Steps)
+	want(t, old, "Prepare for pg_partman 5", true)
+	want(t, old, "pg_partman_bgw.role", true)
+	if strings.Index(old, "Prepare for") > strings.Index(old, "5.5.1") {
+		t.Errorf("preparation comes too late:\n%s", old)
+	}
+	want(t, titles(analyze(t, bgw("pg_partman@5.4.3"), 16).Plan.Steps), "Prepare for pg_partman 5", false)
+	want(t, titles(analyze(t, bgw("pg_partman@5.5.0"), 16).Plan.Steps), "pg_partman_bgw.role", false)
+	// Nobody who came after 2.20 and left before 2.24 has the old bloom filters.
+	want(t, titles(analyze(t, snap("16.16", nil, "timescaledb@2.19.3"), 16).Plan.Steps), "slower lookups", false)
+	want(t, titles(analyze(t, snap("16.16", nil, "timescaledb@2.21.0"), 16).Plan.Steps), "slower lookups", true)
+}
+
+func TestCombine(t *testing.T) {
+	g, fs, err := Combine(set(t), 16, []string{"pgvector@0.7.0", "timescaledb", "pgaudit", "pgrouting", "Foo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cells(g, "vector") != "0.8.7 0.8.7 0.8.7 0.8.7" || strings.Join(g.Preload, " ") != "timescaledb pgaudit" || strings.Join(g.Unknown, "") != "foo" {
+		t.Errorf("got %+v", g)
+	}
+	r := &Report{Findings: fs}
+	want(t, ids(r), "CVE-2026-103484", true)
+	want(t, ids(r), "dependency", true) // pgrouting without postgis
+	for _, bad := range [][]string{{"postgis@"}, {"@1"}, {"postgis@x"}, {"vector", "pgvector"}} {
+		if _, _, err := Combine(set(t), 16, bad); err == nil {
+			t.Errorf("%v must be refused", bad)
+		}
+	}
+	if _, _, err := Combine(set(t), 7, []string{"vector"}); err == nil {
+		t.Error("an unknown major must be refused")
+	}
+}
+
+// Once the TimescaleDB package is replaced, no other command works before its update.
+func TestTimescaleUpdatesFirst(t *testing.T) {
+	got := titles(analyze(t, snap("16.16", nil, "hypopg@1.4.0", "pg_partman@5.1.0", "timescaledb@2.17.2"), 18).Plan.Steps)
+	ts := strings.Index(got, "Update timescaledb")
+	if ts < 0 || ts > strings.Index(got, "Update hypopg") || ts > strings.Index(got, "Update pg_partman") {
+		t.Errorf("got:\n%s", got)
+	}
+}
+
+func TestTestedCombinationsAreNamed(t *testing.T) {
+	s := snap("16.16", nil, "timescaledb@2.17.2", "postgis@3.4.2", "vector@0.7.0")
+	if g := analyze(t, s, 18).Together; g.Tested == nil || g.Tested.From != 16 || g.Tested.To != 18 {
+		t.Errorf("16 to 18 was tested, got %+v", g.Tested)
+	}
+	s.Databases[0].Extensions = append(s.Databases[0].Extensions, inspect.Extension{Name: "homemade", Version: "1.0"})
+	if g := analyze(t, s, 18).Together; g.Tested != nil {
+		t.Error("nobody tested homemade")
+	}
+	if g := analyze(t, snap("16.16", nil, "citus@12.1-1", "vector@0.7.0"), 18).Together; g.Tested != nil {
+		t.Error("citus was not tested with vector")
+	}
+}
+
+func TestLoadOrderInThePlan(t *testing.T) {
+	s := snap("16.4", nil, "timescaledb@2.32.3", "pgaudit@16.0")
+	s.Preload = []string{"pgaudit", "timescaledb"}
+	p := analyze(t, s, 18).Plan
+	got := titles(p.Steps)
+	if o, m := strings.Index(got, "Change the load order"), strings.Index(got, "Update PostgreSQL 16.4"); o < 0 || o > m {
+		t.Errorf("the new order needs a restart, so it goes before the minor update:\n%s", got)
+	}
+	// pgaudit changes during the upgrade, so what follows from it comes after.
+	if strings.Index(got, "after: Then: Adding a foreign key") < strings.Index(got, "upgrade: ") {
+		t.Errorf("a step of the last phase comes too early:\n%s", got)
+	}
+	for _, x := range p.Steps {
+		if strings.Contains(x.Title, "alongside") {
+			want(t, x.Detail, "(timescaledb, pgaudit)", true)
+		}
+	}
+}
+
+func TestPackagesBehindTheSQLVersion(t *testing.T) {
+	cron := func(pkg string) *Report {
+		s := snap("16.16", nil, "pg_cron@1.6")
+		s.Databases[0].Extensions[0].Package = pkg
+		return analyze(t, s, 16)
+	}
+	// Nobody can tell from SQL, so one finding asks, and no bug is claimed.
+	want(t, ids(cron("")), "PACKAGE-pg_cronpackage", true)
+	want(t, ids(cron("")), "CRON-370", false)
+	// A setting proves 1.6.8 or later.
+	if r := cron("1.6.8+"); len(r.Findings) != 0 || len(r.Plan.Steps) != 0 {
+		t.Errorf("1.6.8 is current: %s / %s", ids(r), titles(r.Plan.Steps))
+	}
+	// Known for sure: name the bugs, and say to update the package.
+	want(t, ids(cron("1.6.5")), "CRON-370", true)
+	want(t, ids(cron("1.6.5")), "CRON-365", false)
+	want(t, ids(cron("1.6.5")), "PACKAGE-", false)
+	want(t, titles(cron("1.6.5").Plan.Steps), "Update the pg_cron package from 1.6.5 to 1.6.8", true)
+}
+
+func TestCombineTakesPackageVersions(t *testing.T) {
+	g, fs, err := Combine(set(t), 16, []string{"pg_cron@1.6.4", "citus@12.1.10"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cells(g, "pg_cron") == "none none none none" || !strings.HasPrefix(cells(g, "citus"), "12.1.18 ") {
+		t.Errorf("got %+v", g.Rows)
+	}
+	want(t, ids(&Report{Findings: fs}), "CRON-370", true)
+}
+
+// Two databases with different versions still have one load order.
+func TestLoadOrderIsReportedOnce(t *testing.T) {
+	s := snap("14.25", nil, "timescaledb@2.13.0", "pgaudit@1.6.4")
+	d := snap("14.25", nil, "timescaledb@2.13.1").Databases[0]
+	d.Name = "other"
+	s.Databases = append(s.Databases, d)
+	s.Preload = []string{"pgaudit", "timescaledb"}
+	r := analyze(t, s, 18)
+	if n := strings.Count(ids(r), "ORDER-"); n != 1 {
+		t.Errorf("reported %d times", n)
+	}
+	if r.Plan.Then == nil {
+		t.Fatal("this path needs two upgrades")
+	}
+	want(t, titles(r.Plan.Steps), "Change the load order", true)
+	want(t, titles(r.Plan.Then.Steps), "Change the load order", false) // done in the first one
+}
+
+func TestRepairsFollowAnEarlyUpdate(t *testing.T) {
+	want(t, titles(analyze(t, snap("16.4", nil, "timescaledb@2.21.0"), 16).Plan.Steps), "Then: Merging chunks with different", true)
+}
+
+// TimescaleDB 2.15.0 stores a regprocedure in its own catalog. Telling people to alter that
+// table would break the extension.
+func TestTablesOfAnExtensionAreNotYoursToChange(t *testing.T) {
+	own := "_timescaledb_catalog.continuous_aggs_bucket_function.bucket_func" + inspect.PartOf + "timescaledb"
+	p := analyze(t, snap("16.16", map[string][]string{"reg_columns": {own}}, "timescaledb@2.15.0"), 18).Plan
+	if len(p.Blockers) != 0 {
+		t.Errorf("updating solves it, got %s", titles(p.Blockers))
+	}
+	want(t, titles(p.Steps), "before: timescaledb itself is affected", true)
+	p = analyze(t, snap("16.16", map[string][]string{"reg_columns": {own, "public.jobs.handler"}}, "timescaledb@2.32.3"), 18).Plan
+	if len(p.Blockers) != 2 || strings.Contains(strings.Join(p.Blockers[1].Objects, ""), "timescaledb") {
+		t.Errorf("got %+v", p.Blockers)
+	}
+}

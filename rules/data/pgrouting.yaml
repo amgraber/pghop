@@ -1,11 +1,11 @@
 product: "pgrouting"
 extension: "pgrouting"
 as_of: "2026-12-23"
-coverage: "The current 4.x and 3.x releases and the CVE records of December 2026. Support for PostgreSQL 19 is not documented."
+coverage: "The current 4.x and 3.x releases, the CVE records of December 2026, and the bugs in its release notes from 3.7.1 on. Support for PostgreSQL 19 is not documented."
 
 lines:
-  - {line: "4.1", latest: "4.1.0", pg: [14, 18], notes: "Several functions changed their signatures between 3.x and 4.x, so test your queries."}
-  - {line: "3.8", latest: "3.8.0", pg: [13, 18]}
+  - {line: "4.1", latest: "4.1.0", pg: [14, 18], needs: {postgis: "3.0"}}
+  - {line: "3.8", latest: "3.8.0", pg: [13, 18], needs: {postgis: "3.0"}}
 lines_source: "https://github.com/pgRouting/pgrouting/blob/v4.1.0/NEWS.md"
 
 # When each version came out, to tell how long a fix has been available.
@@ -16,6 +16,44 @@ released:
   "4.0.1": "2026-01-31"
   "4.0.0": "2025-11-07"
   "3.8.0": "2025-04-30"
+
+# Known bugs that are not CVEs. "probe" names a check compiled into pghop, never SQL.
+bugs:
+  - id: "PGROUTING-3180"
+    severity: "high"
+    fixed: ["4.0.3"]
+    title: "The A* and bidirectional functions return every step twice and add up both costs, on undirected graphs whose two costs differ"
+    action: "Affects pgr_aStar, pgr_bdAstar, pgr_bdDijkstra and their Cost variants with directed => false. pgr_dijkstra is not affected. Recompute stored results. pghop's tests reproduced it on 3.6.1, so it is older than the 4.x releases."
+    source: "https://github.com/pgRouting/pgrouting/issues/3180"
+  - id: "PGROUTING-3101"
+    severity: "medium"
+    fixed: ["4.1.0"]
+    title: "pgr_edgeColoring builds the graph wrongly"
+    source: "https://github.com/pgRouting/pgrouting/issues/3101"
+  - id: "PGROUTING-3110"
+    severity: "low"
+    fixed: ["4.0.2"]
+    title: "pgr_dijkstraVia fails with a memory error when a node does not exist"
+    source: "https://github.com/pgRouting/pgrouting/issues/3110"
+  - id: "PGROUTING-2966"
+    severity: "medium"
+    fixed: ["4.0.1"]
+    title: "pgr_withPoints can miss the best route when a point lies at the end of an edge"
+    source: "https://github.com/pgRouting/pgrouting/issues/2966"
+  - id: "PGROUTING-2689"
+    severity: "medium"
+    fixed: ["3.7.1"]
+    title: "The withPoints functions return nothing when a point is also a vertex"
+    source: "https://github.com/pgRouting/pgrouting/issues/2689"
+
+# Steps for updates that pass one of these versions.
+minor_changes:
+  - id: "PGROUTING-4.0"
+    fixed: ["4.0.0"]
+    level: "after"
+    title: "Test your pgRouting queries"
+    action: "Several functions changed their signatures between 3.x and 4.x."
+    source: "https://github.com/pgRouting/pgrouting/blob/v4.1.0/NEWS.md"
 
 cves_source: "https://www.cve.org/"
 cves:

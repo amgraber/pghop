@@ -1,9 +1,56 @@
 product: "pg_cron"
 extension: "pg_cron"
+preload: {library: "pg_cron"}
 as_of: "2026-12-23"
-coverage: "Releases and PostgreSQL support only. The SQL version is 1.6 for every 1.6.x package, so pghop cannot tell which one is installed. No CVE record was found."
+coverage: "Releases, PostgreSQL support, and the bugs in its changelog from 1.6.0 on that matter most. The SQL version is 1.6 for every 1.6.x package. pghop recognizes 1.6.8 and later by a setting, and lists what applies to older ones. No CVE record was found."
 
 lines:
   - {line: "1.6", latest: "1.6", package: "1.6.8", pg: [12, 19]}
 lines_source: "https://github.com/citusdata/pg_cron/blob/main/CHANGELOG.md"
+
+# When each version came out, to tell how long a fix has been available.
+released:
+  "1.6.8": "2026-09-08"
+  "1.6.7": "2025-09-04"
+  "1.6.6": "2025-09-04"
+  "1.6.5": "2024-12-12"
+  "1.6.4": "2024-08-09"
+  "1.6.3": "2024-07-23"
+  "1.6.2": "2023-10-20"
+  "1.6.1": "2023-09-26"
+  "1.6.0": "2023-08-29"
+
+# Known bugs that are not CVEs. "probe" names a check compiled into pghop, never SQL.
+bugs:
+  - id: "CRON-414"
+    severity: "medium"
+    fixed: ["1.6.8"]
+    title: "Stopping PostgreSQL can hang when synchronous replication has no standby to answer"
+    action: "Matters when you stop the server for an upgrade. Clear synchronous_standby_names first if the standbys are already down."
+    source: "https://github.com/citusdata/pg_cron/pull/414"
+  - id: "CRON-370"
+    severity: "high"
+    fixed: ["1.6.6"]
+    title: "Removing a job at the wrong moment crashes the scheduler process"
+    source: "https://github.com/citusdata/pg_cron/pull/370"
+  - id: "CRON-365"
+    severity: "medium"
+    fixed: ["1.6.5"]
+    title: "Schedules around 29 February can run at the wrong time"
+    source: "https://github.com/citusdata/pg_cron/pull/365"
+  - id: "CRON-292"
+    severity: "medium"
+    fixed: ["1.6.3"]
+    title: "Jobs for a day of the month can run one day off"
+    source: "https://github.com/citusdata/pg_cron/pull/292"
+  - id: "CRON-319"
+    severity: "medium"
+    fixed: ["1.6.3"]
+    title: "Dropping a database can block while one of its jobs runs"
+    source: "https://github.com/citusdata/pg_cron/pull/319"
+  - id: "CRON-1.6.0-MEMORY"
+    severity: "medium"
+    fixed: ["1.6.0"]
+    title: "Possible memory corruption"
+    source: "https://github.com/citusdata/pg_cron/blob/main/CHANGELOG.md"
 
