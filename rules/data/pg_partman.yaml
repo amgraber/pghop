@@ -4,7 +4,7 @@ as_of: "2026-12-23"
 coverage: "The current 5.x and 4.x releases, the CVE records of September 2026, and the November 2026 background worker failure. Whether 4.7 works on PostgreSQL 17 or later is not documented."
 
 lines:
-  - {line: "5.5", latest: "5.5.1", pg: [14, 19], breaking: true, notes: "From 5.5.0 the background worker runs as the role partman_maintainer unless pg_partman_bgw.role is set, and fails if that role is missing. Coming from 4.x, migrate trigger-based sets first and update to 5.0.0 and 5.0.1 in separate transactions."}
+  - {line: "5.5", latest: "5.5.1", pg: [14, 19], breaking: true}
   - {line: "4.7", latest: "4.7.4", pg: [12, 16]}
 lines_source: "https://github.com/pgpartman/pg_partman/blob/v5.5.1/CHANGELOG.md"
 
@@ -38,6 +38,41 @@ bugs:
     probe: "pg_partman_bgw"
     action: "Update pg_partman, or run partman.run_maintenance_proc() from another scheduler meanwhile."
     source: "https://github.com/pgpartman/pg_partman/issues/891"
+  - id: "PARTMAN-856"
+    severity: "medium"
+    fixed: ["5.5.1"]
+    title: "Moving data out of the default partition picks the wrong rows when partitions are split on a date column"
+    action: "Do not run partition_data_time() or partition_data_proc() on date columns before you have updated."
+    source: "https://github.com/pgpartman/pg_partman/issues/856"
+  - id: "PARTMAN-718"
+    severity: "high"
+    introduced: "5.2.0"
+    fixed: ["5.2.2"]
+    title: "Updating from 5.1 to 5.2.0 or 5.2.1 leaves functions and columns out, and maintenance can fail"
+    action: "Update further. A direct install of these versions is not affected."
+    source: "https://github.com/pgpartman/pg_partman/issues/718"
+
+# Steps for updates that pass one of these versions.
+minor_changes:
+  - id: "PARTMAN-5.0"
+    fixed: ["5.0.0"]
+    level: "before"
+    title: "Prepare for pg_partman 5"
+    action: "It no longer supports trigger-based partitioning, so migrate those sets first. Write down the privileges on its functions and tables: the update drops them. Update to 5.0.0 and 5.0.1 in separate transactions."
+    source: "https://github.com/pgpartman/pg_partman/blob/v5.5.1/doc/pg_partman_5.0.1_upgrade.md"
+  - id: "PARTMAN-5.0-CALLS"
+    fixed: ["5.0.0"]
+    level: "after"
+    title: "Grant the pg_partman privileges again and check your calls to its functions"
+    action: "Many functions changed their parameters in 5.0."
+    source: "https://github.com/pgpartman/pg_partman/blob/v5.5.1/CHANGELOG.md"
+  - id: "PARTMAN-5.5-ROLE"
+    fixed: ["5.5.0"]
+    level: "before"
+    probe: "pg_partman_bgw"
+    title: "Set pg_partman_bgw.role, or create the role partman_maintainer"
+    action: "From 5.5.0 the background worker no longer runs as a superuser by default, and fails if the role is missing or lacks privileges."
+    source: "https://github.com/pgpartman/pg_partman/blob/v5.5.1/CHANGELOG.md"
 
 cves_source: "https://www.cve.org/"
 cves:

@@ -4,8 +4,8 @@ as_of: "2026-12-23"
 coverage: "The current 4.x and 3.x releases and the CVE records of December 2026. Support for PostgreSQL 19 is not documented."
 
 lines:
-  - {line: "4.1", latest: "4.1.0", pg: [14, 18], notes: "Several functions changed their signatures between 3.x and 4.x, so test your queries."}
-  - {line: "3.8", latest: "3.8.0", pg: [13, 18]}
+  - {line: "4.1", latest: "4.1.0", pg: [14, 18], needs: {postgis: "3.0"}}
+  - {line: "3.8", latest: "3.8.0", pg: [13, 18], needs: {postgis: "3.0"}}
 lines_source: "https://github.com/pgRouting/pgrouting/blob/v4.1.0/NEWS.md"
 
 # When each version came out, to tell how long a fix has been available.
@@ -16,6 +16,15 @@ released:
   "4.0.1": "2026-01-31"
   "4.0.0": "2025-11-07"
   "3.8.0": "2025-04-30"
+
+# Steps for updates that pass one of these versions.
+minor_changes:
+  - id: "PGROUTING-4.0"
+    fixed: ["4.0.0"]
+    level: "after"
+    title: "Test your pgRouting queries"
+    action: "Several functions changed their signatures between 3.x and 4.x."
+    source: "https://github.com/pgRouting/pgrouting/blob/v4.1.0/NEWS.md"
 
 cves_source: "https://www.cve.org/"
 cves:

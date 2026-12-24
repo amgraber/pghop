@@ -20,7 +20,9 @@ Unknown fields are an error, so a typo cannot silently turn a rule off. A change
 | `cves_from` | PostgreSQL only: the lowest major whose CVEs are tracked |
 | `cves_source` | default source for CVEs without their own |
 | `major_changes` | PostgreSQL only: what to handle in a major upgrade |
-| `minor_changes` | PostgreSQL only: steps that belong to a minor release |
+| `minor_changes` | steps for passing a release of PostgreSQL or the extension |
+| `preload` | where the library must stand in `shared_preload_libraries` |
+| `update_first` | `true` if nothing else works between replacing the package and updating the extension |
 | `catalog` | PostgreSQL only: system columns and functions that went away (`gone`) or changed, per major |
 | `released` | version to release date; deadlines count from it |
 | `update` | `recreate` if the extension has no update path, `recreate_major` if it has none between majors |
@@ -37,6 +39,7 @@ Unknown fields are an error, so a typo cannot silently turn a rule off. A change
 - `package`: the release to install, when the SQL version in `latest` does not name it
 - `breaking`: `true` keeps the line out of the main plan and offers it separately
 - `drops`: family members it no longer ships
+- `needs`: other extensions it depends on, with the lowest version
 - `notes`: one or two sentences for the plan
 
 ## Advisory
@@ -49,6 +52,7 @@ Unknown fields are an error, so a typo cannot silently turn a rule off. A change
 - `component`: `core`, `client` or `contrib`
 - `module`: the extension that must be installed for it to matter; pghop hides the CVE when it is not
 - `servers`: PostgreSQL releases that trigger the problem. pghop then updates the extension before PostgreSQL reaches them
+- `with`: only report it when all these extensions are installed too
 - `probe`: only report it when this check finds something
 - `action`: what to do after updating
 
@@ -60,7 +64,11 @@ A PostgreSQL major missing from `fixed` counts as not affected. An extension lin
 
 ## Minor change
 
-`fixed` lists the minor releases it belongs to. `level` is `before` or `after`. `settings` and `probe` limit it.
+`fixed` lists the releases it belongs to. It applies when an update starts below one and ends at or above it. For extensions, `introduced` leaves out older starting points. `level` is `before` or `after`. `settings` and `probe` limit it.
+
+## Preload
+
+`library` is the name in `shared_preload_libraries`. `first` means nothing may come before it, and `before` lists libraries that must come later. Both need `why` and `source`.
 
 ## Probes
 

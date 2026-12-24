@@ -21,6 +21,9 @@ import (
 // Citus adds a schema revision: 15.0-1.
 var versionRE = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*(-[0-9]+)?$`)
 
+// Names from preload rules end up in a setting people copy.
+var libraryRE = regexp.MustCompile(`^[a-z0-9_]+$`)
+
 var catalogRE = regexp.MustCompile(`^[a-z0-9_]+(\.[a-z0-9_]+|\(\))?$`)
 
 // Doc is one product's rules file.
@@ -45,12 +48,26 @@ type Doc struct {
 	// Update says how to change versions when ALTER EXTENSION cannot: "recreate" always,
 	// "recreate_major" when the new version is for another PostgreSQL major.
 	Update string `yaml:"update"`
+	// UpdateFirst means its library is named after its version, so once the package is
+	// replaced nothing else works in the database until this extension is updated.
+	UpdateFirst bool `yaml:"update_first"`
+	// Preload is set for extensions that belong in shared_preload_libraries.
+	Preload *Preload `yaml:"preload"`
 	// Bridge means the same extension version must run on both sides of a major upgrade.
 	Bridge bool `yaml:"bridge"`
 	// Released maps a version to its release date, to tell how long a fix has been out.
 	Released map[string]string `yaml:"released"`
 	// Catalog lists system catalog names that went away or changed, per PostgreSQL major.
 	Catalog []CatalogChange `yaml:"catalog"`
+}
+
+// Preload says where a library must stand in shared_preload_libraries.
+type Preload struct {
+	Library string   `yaml:"library"`
+	First   bool     `yaml:"first"`
+	Before  []string `yaml:"before"` // libraries that must come later
+	Why     string   `yaml:"why"`
+	Source  string   `yaml:"source"`
 }
 
 // CatalogChange names system columns ("pg_database.datlastsysoid"), whole relations and
@@ -71,6 +88,8 @@ type Line struct {
 	// Libs holds the lowest version of each system library the line needs.
 	Libs  map[string]string `yaml:"libs"`
 	Drops []string          `yaml:"drops"`
+	// Needs maps another extension to the lowest version this line works with.
+	Needs map[string]string `yaml:"needs"`
 	Notes string            `yaml:"notes"`
 	// Package is the release to install when its SQL version (latest) does not name it.
 	Package string `yaml:"package"`
@@ -106,6 +125,8 @@ type Advisory struct {
 	// Servers limits an extension's advisory to these PostgreSQL releases and later ones
 	// on the same major. The extension must be fixed before PostgreSQL gets there.
 	Servers []string `yaml:"servers"`
+	// With limits it to databases that also have all these extensions.
+	With []string `yaml:"with"`
 }
 
 // On reports whether the advisory applies to a server version.
@@ -133,16 +154,18 @@ type MajorChange struct {
 	Source    string   `yaml:"source"`
 }
 
-// MinorChange applies when a plan crosses one of the Fixed minor releases.
+// MinorChange applies when a plan crosses one of the Fixed releases of PostgreSQL or an
+// extension.
 type MinorChange struct {
-	ID       string   `yaml:"id"`
-	Fixed    []string `yaml:"fixed"`
-	Level    string   `yaml:"level"` // before or after
-	Settings []string `yaml:"settings"`
-	Probe    string   `yaml:"probe"`
-	Title    string   `yaml:"title"`
-	Action   string   `yaml:"action"`
-	Source   string   `yaml:"source"`
+	ID         string   `yaml:"id"`
+	Introduced string   `yaml:"introduced"` // extensions only: older versions are not concerned
+	Fixed      []string `yaml:"fixed"`
+	Level      string   `yaml:"level"` // before or after
+	Settings   []string `yaml:"settings"`
+	Probe      string   `yaml:"probe"`
+	Title      string   `yaml:"title"`
+	Action     string   `yaml:"action"`
+	Source     string   `yaml:"source"`
 }
 
 // Probes are the only checks a rule may ask for. Rules never contain SQL, so a
@@ -156,7 +179,7 @@ var Probes = map[string]bool{
 	"trgm_index": true, "invalid_indexes": true, "encoding_conversions": true, "postfix_operators": true, "old_polymorphics": true,
 	"many_objects": true, "large_objects": true, "subscriptions": true, "subscriptions_not_ready": true, "subscriptions_no_origin": true,
 	"origins": true, "slots_lost": true, "physical_slots": true, "patroni": true, "cloudnativepg": true, "pgbackrest": true, "wal_archiving": true,
-	"broken_databases": true, "tablespaces": true, "install_user": true, "build_sizes": true, "mule_databases": true, "alter_system": true, "extension_views": true, "partition_no_inherit": true, "third_party": true, "custom_output_plugins": true, "patroni_logical_slots": true, "postgis_topology": true, "pg_partman_bgw": true,
+	"broken_databases": true, "tablespaces": true, "install_user": true, "build_sizes": true, "mule_databases": true, "alter_system": true, "extension_views": true, "partition_no_inherit": true, "third_party": true, "custom_output_plugins": true, "patroni_logical_slots": true, "postgis_topology": true, "pg_partman_bgw": true, "spgist_postgis": true, "hypercore_tables": true,
 }
 
 // Libs are the system libraries whose version pghop can read from the server.
@@ -254,6 +277,23 @@ func Parse(body []byte) (*Doc, error) {
 			}
 		}
 	}
+	if p := d.Preload; p != nil {
+		if (p.First || len(p.Before) > 0) && (p.Why == "" || p.Source == "") {
+			return nil, fmt.Errorf("%s: a preload order needs why and source", d.Product)
+		}
+		for _, n := range append([]string{p.Library}, p.Before...) {
+			if !libraryRE.MatchString(n) {
+				return nil, fmt.Errorf("%s: bad library name %q", d.Product, n)
+			}
+		}
+	}
+	for _, l := range d.Lines {
+		for n, v := range l.Needs {
+			if !libraryRE.MatchString(n) || !versionRE.MatchString(v) {
+				return nil, fmt.Errorf("%s %s: bad needs entry %q", d.Product, l.Line, n)
+			}
+		}
+	}
 	switch d.Update {
 	case "", "recreate", "recreate_major":
 	default:
@@ -297,8 +337,8 @@ func Parse(body []byte) (*Doc, error) {
 		if c.ID == "" || c.Title == "" || c.Source == "" || len(c.Fixed) == 0 || (c.Level != "before" && c.Level != "after") {
 			return nil, fmt.Errorf("%s: minor change %q needs id, title, source, fixed and a level of before or after", d.Product, c.ID)
 		}
-		for _, v := range c.Fixed {
-			if !versionRE.MatchString(v) {
+		for _, v := range append([]string{c.Introduced}, c.Fixed...) {
+			if v != "" && !versionRE.MatchString(v) {
 				return nil, fmt.Errorf("%s: %s has a bad version %q", d.Product, c.ID, v)
 			}
 		}

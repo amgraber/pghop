@@ -1,5 +1,6 @@
 product: "pg_cron"
 extension: "pg_cron"
+preload: {library: "pg_cron"}
 as_of: "2026-12-23"
 coverage: "Releases and PostgreSQL support only. The SQL version is 1.6 for every 1.6.x package, so pghop cannot tell which one is installed. No CVE record was found."
 
