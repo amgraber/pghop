@@ -950,6 +950,9 @@ func plan(s *inspect.Snapshot, r *rules.Set, exts []installed, from, to rules.Li
 		if deps := dependents(exts, c.Extension, nil); c.Extension != "" && len(deps) > 0 {
 			action += " These need it and must go first: " + strings.Join(deps, ", ") + "."
 		}
+		if objs = p.leaveToExtensions(s, r, exts, c, objs); objs != nil && len(objs) == 0 {
+			continue
+		}
 		st := Step{Phase: c.Level, Title: c.Title, Detail: action, Objects: objs, Source: c.Source}
 		switch c.Level {
 		case "blocker":
@@ -1000,6 +1003,46 @@ func newest(have string, l rules.Line) string {
 		return have
 	}
 	return l.Install()
+}
+
+// leaveToExtensions takes objects that belong to an extension out of a list of things to
+// repair, and says to update that extension instead. Changing its tables by hand breaks it.
+func (p *Plan) leaveToExtensions(s *inspect.Snapshot, r *rules.Set, exts []installed, c rules.MajorChange, objs []string) []string {
+	owned := map[string][]string{}
+	var names, mine []string
+	for _, o := range objs {
+		_, name, ok := strings.Cut(o, inspect.PartOf)
+		if !ok {
+			mine = append(mine, o)
+			continue
+		}
+		if owned[name] == nil {
+			names = append(names, name)
+		}
+		owned[name] = append(owned[name], o)
+	}
+	if len(names) == 0 {
+		return objs
+	}
+	major := version.Major(s.Version)
+	for _, n := range names {
+		st := Step{Phase: "blocker", Title: fmt.Sprintf("%s itself is affected: %s", n, c.Title), Objects: owned[n], Source: c.Source,
+			Detail: "Do not change its tables yourself. No newer release is known, so ask its maintainers."}
+		for _, e := range exts {
+			d := r.ForExtension(e.name)
+			if e.name != n || d == nil || !slices.ContainsFunc(d.Lines, func(l rules.Line) bool { return l.Supports(major) && version.Less(e.version, l.Latest) }) {
+				continue
+			}
+			st.Phase = "before"
+			st.Detail = fmt.Sprintf("Do not change its tables yourself. Update %s as this plan says, then run pghop check again to see that this is gone.", n)
+		}
+		if st.Phase == "blocker" {
+			p.Blockers = append(p.Blockers, st)
+		} else {
+			p.Steps = append(p.Steps, st)
+		}
+	}
+	return append([]string{}, mine...)
 }
 
 // followUps are the repairs left to do once an update has fixed a bug.
