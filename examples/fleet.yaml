@@ -1,0 +1,9 @@
+# pghop check --fleet examples/fleet.yaml
+clusters:
+  - name: billing
+    dsn: "postgres://pghop:${BILLING_PW}@billing-db/postgres" # the password comes from the environment
+  - name: search
+    dsn: "service=search" # from ~/.pg_service.conf
+    target: 18 # plan for this major version
+  - name: offline
+    snapshot: offline.snapshot.json # made with: pghop snapshot > offline.snapshot.json

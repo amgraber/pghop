@@ -22,6 +22,8 @@ Checks one cluster and prints a plan.
 
 ### Fleet file
 
+Ready to copy: [fleet.yaml](../examples/fleet.yaml) and [policy.yaml](../examples/policy.yaml).
+
 ```yaml
 clusters:
   - {name: billing, dsn: "postgres://pghop:${BILLING_PW}@db1/postgres"}

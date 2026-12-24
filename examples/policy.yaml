@@ -1,0 +1,8 @@
+# pghop check --policy examples/policy.yaml --fail-overdue
+days: {critical: 14, high: 30, medium: 90, low: 180} # from the release of the fix
+accept:
+  - id: CVE-2026-116325
+    cluster: billing # leave out for every cluster
+    reason: reindexdb is not used here
+    owner: Database team
+    until: 2027-03-31 # afterwards the finding is open again

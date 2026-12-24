@@ -107,3 +107,13 @@ func TestOneFailureDoesNotStopTheRest(t *testing.T) {
 		t.Error("the hash must change with the rules")
 	}
 }
+
+func TestExamplesAreValid(t *testing.T) {
+	ts, err := LoadTargets("../../examples/fleet.yaml")
+	if err != nil || len(ts) != 3 {
+		t.Errorf("fleet: %v, %d clusters", err, len(ts))
+	}
+	if p, err := LoadPolicy("../../examples/policy.yaml"); err != nil || len(p.Accept) != 1 || p.Days["critical"] != 14 {
+		t.Errorf("policy: %v, %+v", err, p)
+	}
+}
