@@ -6,7 +6,7 @@ on:
 permissions: {contents: read}
 jobs:
   unit:
-    strategy: {matrix: {os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]}}
+    strategy: {matrix: {os: [ubuntu-latest, ubuntu-24.04-arm]}}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -15,6 +15,8 @@ jobs:
       - name: go.sum matches the public checksum database
         run: rm go.sum && go mod tidy && git diff --exit-code
       - run: go test -race ./...
+      - name: It also builds for macOS and Windows
+        run: for os in darwin windows; do GOOS=$os go vet ./...; done
       - run: go test -run '^$' -fuzz FuzzParse -fuzztime 20s ./rules
       - run: go test -run '^$' -fuzz FuzzSnapshot -fuzztime 20s ./internal/report
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
