@@ -1,0 +1,91 @@
+# Written from the runs of .github/workflows/combinations.yml.
+- from: 14
+  to: 18
+  date: "2026-12-24"
+  run: "https://github.com/amgraber/pghop/actions/runs/51575972511"
+  extensions:
+    - {name: "hypopg", old: "1.4.0", new: "1.4.6"}
+    - {name: "pg_cron", old: "1.6", new: "1.6"}
+    - {name: "pg_partman", old: "5.0.1", new: "5.5.1"}
+    - {name: "pg_repack", old: "1.5.0", new: "1.5.3"}
+    - {name: "pgaudit", old: "1.6.2", new: "18.1"}
+    - {name: "pgrouting", old: "3.6.1", new: "4.0.3"}
+    - {name: "postgis", old: "3.4.2", new: "3.7.0"}
+    - {name: "vector", old: "0.6.0", new: "0.8.7"}
+- from: 15
+  to: 18
+  date: "2026-12-24"
+  run: "https://github.com/amgraber/pghop/actions/runs/51575972511"
+  extensions:
+    - {name: "hypopg", old: "1.4.0", new: "1.4.6"}
+    - {name: "pg_cron", old: "1.6", new: "1.6"}
+    - {name: "pg_partman", old: "5.0.1", new: "5.5.1"}
+    - {name: "pg_repack", old: "1.5.0", new: "1.5.3"}
+    - {name: "pgaudit", old: "1.7", new: "18.1"}
+    - {name: "pgrouting", old: "3.6.1", new: "4.0.3"}
+    - {name: "postgis", old: "3.4.2", new: "3.7.0"}
+    - {name: "vector", old: "0.6.0", new: "0.8.7"}
+- from: 16
+  to: 17
+  date: "2026-12-24"
+  run: "https://github.com/amgraber/pghop/actions/runs/51575972511"
+  extensions:
+    - {name: "hypopg", old: "1.4.0", new: "1.4.6"}
+    - {name: "pg_cron", old: "1.6", new: "1.6"}
+    - {name: "pg_partman", old: "5.0.1", new: "5.5.1"}
+    - {name: "pg_repack", old: "1.5.0", new: "1.5.3"}
+    - {name: "pgaudit", old: "16.0", new: "17.2"}
+    - {name: "pgrouting", old: "3.6.1", new: "4.0.3"}
+    - {name: "postgis", old: "3.4.2", new: "3.7.0"}
+    - {name: "timescaledb", old: "2.15.2", new: "2.32.0"}
+    - {name: "vector", old: "0.6.0", new: "0.8.7"}
+- from: 16
+  to: 18
+  date: "2026-12-24"
+  run: "https://github.com/amgraber/pghop/actions/runs/51575972511"
+  extensions:
+    - {name: "hypopg", old: "1.4.0", new: "1.4.6"}
+    - {name: "pg_cron", old: "1.6", new: "1.6"}
+    - {name: "pg_partman", old: "5.0.1", new: "5.5.1"}
+    - {name: "pg_repack", old: "1.5.0", new: "1.5.3"}
+    - {name: "pgaudit", old: "16.0", new: "18.1"}
+    - {name: "pgrouting", old: "3.6.1", new: "4.0.3"}
+    - {name: "postgis", old: "3.4.2", new: "3.7.0"}
+    - {name: "timescaledb", old: "2.15.2", new: "2.32.0"}
+    - {name: "vector", old: "0.6.0", new: "0.8.7"}
+- from: 16
+  to: 19
+  date: "2026-12-24"
+  run: "https://github.com/amgraber/pghop/actions/runs/51575972511"
+  extensions:
+    - {name: "hypopg", old: "1.4.0", new: "1.4.6"}
+    - {name: "pg_cron", old: "1.6", new: "1.6"}
+    - {name: "pg_partman", old: "5.0.1", new: "5.5.1"}
+    - {name: "pgaudit", old: "16.0", new: "19.0"}
+    - {name: "postgis", old: "3.4.2", new: "3.7.0"}
+    - {name: "vector", old: "0.6.0", new: "0.8.7"}
+- from: 17
+  to: 18
+  date: "2026-12-24"
+  run: "https://github.com/amgraber/pghop/actions/runs/51575972511"
+  extensions:
+    - {name: "hypopg", old: "1.4.1", new: "1.4.6"}
+    - {name: "pg_cron", old: "1.6", new: "1.6"}
+    - {name: "pg_partman", old: "5.1.0", new: "5.5.1"}
+    - {name: "pg_repack", old: "1.5.1", new: "1.5.3"}
+    - {name: "pgaudit", old: "17.0", new: "18.1"}
+    - {name: "pgrouting", old: "3.6.2", new: "4.0.3"}
+    - {name: "postgis", old: "3.4.3", new: "3.7.0"}
+    - {name: "timescaledb", old: "2.17.1", new: "2.32.0"}
+    - {name: "vector", old: "0.7.0", new: "0.8.7"}
+- from: 18
+  to: 19
+  date: "2026-12-24"
+  run: "https://github.com/amgraber/pghop/actions/runs/51575972511"
+  extensions:
+    - {name: "hypopg", old: "1.4.2", new: "1.4.6"}
+    - {name: "pg_cron", old: "1.6", new: "1.6"}
+    - {name: "pg_partman", old: "5.3.0", new: "5.5.1"}
+    - {name: "pgaudit", old: "18.0", new: "19.0"}
+    - {name: "postgis", old: "3.5.3", new: "3.7.0"}
+    - {name: "vector", old: "0.8.1", new: "0.8.7"}
