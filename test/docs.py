@@ -41,6 +41,15 @@ def check():
                 bad.append(f"{f.name}: {url} has no such heading")
     missing = {p.name for p in (ROOT / "docs").glob("*.md")} ^ set(PAGES)
     bad += [f"{m} is not in both docs/ and the wiki list" for m in missing]
+    try:
+        import yaml
+    except ImportError:
+        yaml = None  # CI has it
+    for f in sorted((ROOT / ".github" / "ISSUE_TEMPLATE").glob("*.yml")) if yaml else []:
+        try:
+            yaml.safe_load(f.read_text())
+        except yaml.YAMLError as e:
+            bad.append(f"{f.name}: {e}")
     if bad:
         sys.exit("\n".join(bad))
     print(f"ok: links in {len(files)} files")
