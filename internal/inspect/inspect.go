@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -39,6 +40,7 @@ type Snapshot struct {
 	Standby   bool     `json:"standby,omitempty"` // scanned a standby, which cannot see its siblings
 	Limited   bool     `json:"limited,omitempty"` // the role lacks pg_monitor, so some views were partly empty
 	Preload   []string `json:"preload,omitempty"` // shared_preload_libraries
+	Offline   bool     `json:"-"`                 // made up from a list of names, not read from a server
 }
 
 // Database holds one database's extensions and probe hits.
@@ -95,6 +97,7 @@ var indexProbes = map[string]string{
 	"fuzzystrmatch_index": `def.txt ~* '(metaphone|soundex|difference)\('`,
 	"hnsw":                `am.amname = 'hnsw'`,
 	"geography":           `o.opcname ~ 'geography'`,
+	"spgist_postgis":      `am.amname = 'spgist' AND o.opcname ~ 'geometry|geography'`,
 	"gist":                `am.amname = 'gist'`,
 	"brin":                `am.amname = 'brin'`,
 	"btree_interval":      `am.amname = 'btree' AND a.atttypid = 'interval'::regtype`,
@@ -124,7 +127,9 @@ var objectProbes = map[string]string{
 		UNION SELECT o.oid::regoperator::text FROM pg_operator o JOIN pg_proc f ON f.oid = o.oprcode
 		WHERE o.oid >= 16384 AND o.oprleft IN ('anyarray'::regtype, 'anyelement'::regtype) AND ` + polymorphic,
 	"postgis_topology": `SELECT 'version ' || extversion FROM pg_extension WHERE extname = 'postgis_topology'`,
-	"many_objects":     `SELECT count(*) || ' tables, indexes and other relations' FROM pg_class HAVING count(*) > 50000`,
+	"hypercore_tables": `SELECT format('%I.%I', n.nspname, c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		JOIN pg_am am ON am.oid = c.relam WHERE am.amname = 'hypercore'`,
+	"many_objects": `SELECT count(*) || ' tables, indexes and other relations' FROM pg_class HAVING count(*) > 50000`,
 	"large_objects": `SELECT CASE count(*) WHEN 1000000 THEN 'at least ' ELSE '' END || count(*) || ' large objects'
 		FROM (SELECT FROM pg_largeobject_metadata LIMIT 1000000) x HAVING count(*) > 10000`,
 	"subscriptions_not_ready": `SELECT srrelid::regclass::text FROM pg_subscription_rel WHERE srsubstate NOT IN ('i', 'r')`,
@@ -295,7 +300,7 @@ const about = `SELECT current_setting('server_version_num')::int, version(), cur
 func Cluster(ctx context.Context, dsn string) (*Snapshot, error) {
 	c, err := connect(ctx, dsn, "")
 	if err != nil {
-		return nil, err
+		return nil, explain(err)
 	}
 	defer c.close()
 	var num int
@@ -310,7 +315,7 @@ func Cluster(ctx context.Context, dsn string) (*Snapshot, error) {
 		}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("connect: %w", err)
+		return nil, explain(fmt.Errorf("connect: %w", err))
 	}
 	if num < 120000 {
 		return nil, fmt.Errorf("PostgreSQL 12 or later is required, found %d", num)
@@ -347,7 +352,7 @@ func Cluster(ctx context.Context, dsn string) (*Snapshot, error) {
 	}
 	for i, n := range names {
 		if errs[i] != nil {
-			s.Skipped = append(s.Skipped, fmt.Sprintf("%s: %v", n, errs[i]))
+			s.Skipped = append(s.Skipped, fmt.Sprintf("%s: %v", n, explain(errs[i])))
 			continue
 		}
 		s.Databases = append(s.Databases, *found[i])
@@ -516,6 +521,18 @@ type conn struct {
 }
 
 func (c *conn) close() { _ = c.Close(); _ = c.db.Close() }
+
+var goneLibrary = regexp.MustCompile(`could not access file "\$libdir/([a-z_]+)-([0-9][0-9.]*)"`)
+
+// explain adds what to do when an extension's library was replaced under a running database.
+func explain(err error) error {
+	m := goneLibrary.FindStringSubmatch(err.Error())
+	if m == nil {
+		return err
+	}
+	return fmt.Errorf("%w\nThe package of %[2]s was updated and version %[3]s is gone, so no session in this database works. "+
+		"Finish the update with: psql -X -c 'ALTER EXTENSION %[2]s UPDATE'", err, m[1], m[2])
+}
 
 func connect(ctx context.Context, dsn, dbname string) (*conn, error) {
 	full, err := withSettings(dsn, dbname)

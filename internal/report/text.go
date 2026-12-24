@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"github.com/amgraber/pghop/internal/advise"
+	"github.com/amgraber/pghop/version"
 )
 
 const topCVEs = 5
@@ -18,47 +19,46 @@ func Text(w io.Writer, r *advise.Report, all bool) error {
 	r = clean(r)
 	b := &strings.Builder{}
 	fmt.Fprintf(b, "PostgreSQL %s\n", r.Version)
-	var cves, rest []advise.Finding
+	var exts, server, serverCVEs []advise.Finding
 	for _, f := range r.Findings {
-		if f.Kind == "cve" {
-			cves = append(cves, f)
-		} else {
-			rest = append(rest, f)
+		switch {
+		case f.Product != "PostgreSQL" && f.Product != "":
+			exts = append(exts, f)
+		case f.Kind == "cve":
+			serverCVEs = append(serverCVEs, f)
+		default:
+			server = append(server, f)
 		}
 	}
-	fmt.Fprintf(b, "\nCVES: %d\n", len(cves))
-	for i, f := range cves {
-		if i == topCVEs && !all {
-			fmt.Fprintf(b, "  ... and %d more (use --all)\n", len(cves)-i)
-			break
+	together(b, r.Together)
+	if len(exts) > 0 {
+		b.WriteString("\nPROBLEMS IN YOUR EXTENSIONS\n")
+		findings(b, exts, all)
+	}
+	if len(serverCVEs)+len(server) > 0 {
+		b.WriteString("\nPOSTGRESQL ITSELF\n")
+	}
+	if n := len(serverCVEs); n > 0 {
+		fixed := ""
+		for _, f := range serverCVEs {
+			if version.Less(fixed, f.FixedIn) {
+				fixed = f.FixedIn
+			}
 		}
-		score := "  - "
-		if f.CVSS > 0 {
-			score = fmt.Sprintf("%4.1f", f.CVSS)
+		fmt.Fprintf(b, "  %d known CVEs, all fixed in %s. The worst is %s", n, fixed, serverCVEs[0].ID)
+		if serverCVEs[0].CVSS > 0 {
+			fmt.Fprintf(b, " (%.1f)", serverCVEs[0].CVSS)
 		}
-		fmt.Fprintf(b, "  %s  %-17s %s: %s", score, f.ID, f.Product, f.Title)
-		if f.Component == "client" {
-			b.WriteString(" [client tools]")
-		}
-		if f.FixedIn != "" {
-			fmt.Fprintf(b, " (fixed in %s)", f.FixedIn)
+		b.WriteString(".")
+		if !all {
+			b.WriteString(" --all lists them.")
 		}
 		b.WriteString("\n")
-	}
-	if len(rest) > 0 {
-		b.WriteString("\nOTHER FINDINGS\n")
-	}
-	for _, f := range rest {
-		fmt.Fprintf(b, "  [%s] %s: %s", f.Severity, f.Product, f.Title)
-		if f.FixedIn != "" {
-			fmt.Fprintf(b, " (%s -> %s)", f.Installed, f.FixedIn)
+		if all {
+			findings(b, serverCVEs, all)
 		}
-		b.WriteString("\n")
-		if f.Action != "" {
-			fmt.Fprintf(b, "      %s\n", f.Action)
-		}
-		objects(b, f.Objects)
 	}
+	findings(b, server, all)
 
 	if r.Plan.Then == nil {
 		plan(b, "PLAN", &r.Plan)
@@ -73,6 +73,145 @@ func Text(w io.Writer, r *advise.Report, all bool) error {
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+// Combination writes the answer for extensions that were only named.
+func Combination(w io.Writer, major int, t *advise.Together, fs []advise.Finding) error {
+	r := clean(&advise.Report{Together: t, Findings: fs})
+	b := &strings.Builder{}
+	fmt.Fprintf(b, "PostgreSQL %d\n", major)
+	together(b, r.Together)
+	if len(r.Together.Preload) > 1 {
+		fmt.Fprintf(b, "\nLOAD ORDER\n  shared_preload_libraries = '%s'\n", strings.Join(r.Together.Preload, ", "))
+	}
+	if len(r.Findings) > 0 {
+		b.WriteString("\nPROBLEMS IN THE VERSIONS YOU NAMED\n")
+		findings(b, r.Findings, true)
+	}
+	b.WriteString("\nThis looks only at versions. Run pghop check against the database for the full plan.\n")
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+// together writes the table of releases that work side by side.
+func together(b *strings.Builder, t *advise.Together) {
+	if t == nil || len(t.Rows)+len(t.Unknown) == 0 {
+		return
+	}
+	b.WriteString("\nYOUR EXTENSIONS TOGETHER\n")
+	if len(t.Rows) > 0 {
+		what := "They all have"
+		if len(t.Rows) == 1 {
+			what = "It has"
+		}
+		if t.Highest > 0 {
+			fmt.Fprintf(b, "  %s a release for PostgreSQL %d. The release to be on, for each version:\n\n", what, t.Highest)
+		} else {
+			b.WriteString("  There is no PostgreSQL version from yours on that all of them support:\n\n")
+		}
+		table := [][]string{{"", "installed"}}
+		for i, f := range t.Rows[0].Fits {
+			h := fmt.Sprintf("PG %d", f.Postgres)
+			if i == 0 {
+				h += " (now)"
+			}
+			table[0] = append(table[0], h)
+		}
+		during, via := false, false
+		for _, x := range t.Rows {
+			row := []string{x.Name, x.Installed}
+			if x.Installed == "" {
+				row[1] = "?"
+			}
+			for _, f := range x.Fits {
+				c := f.Release
+				switch {
+				case c == "":
+					c = "none"
+				case f.Via > 0:
+					c, via = fmt.Sprintf("%s (via %d)", c, f.Via), true
+				case f.During:
+					c, during = c+" *", true
+				}
+				row = append(row, c)
+			}
+			table = append(table, row)
+		}
+		grid(b, table)
+		if during {
+			b.WriteString("\n  * No release runs on both your PostgreSQL and that one, so it changes during the upgrade.\n")
+		}
+		if via {
+			b.WriteString("\n  via: takes two upgrades, with a stop at that version.\n")
+		}
+	}
+	if len(t.Holding) > 0 {
+		b.WriteString("\n  What holds you back:\n")
+		for _, h := range t.Holding {
+			fmt.Fprintf(b, "    PostgreSQL %d: %s, %s\n", h.Postgres, h.Extension, h.Reason)
+		}
+	}
+	if len(t.Unknown) > 0 {
+		fmt.Fprintf(b, "\n  Not covered, check these yourself: %s\n", strings.Join(t.Unknown, ", "))
+	}
+	switch {
+	case t.Tested != nil:
+		fmt.Fprintf(b, "\n  Tested: pghop's CI upgraded these together from PostgreSQL %d to %d on %s.\n", t.Tested.From, t.Tested.To, t.Tested.Date)
+	case len(t.Rows) > 1:
+		b.WriteString("\n  pghop's CI has not upgraded exactly these together, so rehearse on a copy.\n")
+	}
+}
+
+func grid(b *strings.Builder, table [][]string) {
+	width := make([]int, len(table[0]))
+	for _, row := range table {
+		for i, c := range row {
+			width[i] = max(width[i], len(c))
+		}
+	}
+	for _, row := range table {
+		line := "   "
+		for i, c := range row {
+			line += fmt.Sprintf(" %-*s ", width[i], c)
+		}
+		b.WriteString(strings.TrimRight(line, " ") + "\n")
+	}
+}
+
+func findings(b *strings.Builder, fs []advise.Finding, all bool) {
+	cves := 0
+	for _, f := range fs {
+		if f.Kind == "cve" {
+			if cves++; cves > topCVEs && !all {
+				continue
+			}
+			score := ""
+			if f.CVSS > 0 {
+				score = fmt.Sprintf(" %.1f", f.CVSS)
+			}
+			fmt.Fprintf(b, "  [%s%s] %s: %s, %s", f.Severity, score, f.Product, f.ID, f.Title)
+			if f.Component == "client" {
+				b.WriteString(" [client tools]")
+			}
+			if f.FixedIn != "" {
+				fmt.Fprintf(b, " (fixed in %s)", f.FixedIn)
+			}
+			b.WriteString("\n")
+			continue
+		}
+		fmt.Fprintf(b, "  [%s] %s: %s", f.Severity, f.Product, f.Title)
+		if f.FixedIn != "" {
+			fmt.Fprintf(b, " (%s -> %s)", f.Installed, f.FixedIn)
+		}
+		b.WriteString("\n")
+		if f.Action != "" {
+			fmt.Fprintf(b, "      %s\n", f.Action)
+		}
+		objects(b, f.Objects)
+	}
+	if cves > topCVEs && !all {
+		fmt.Fprintf(b, "  ... and %d more CVEs in extensions (use --all)\n", cves-topCVEs)
+	}
 }
 
 func plan(b *strings.Builder, name string, p *advise.Plan) {

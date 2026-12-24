@@ -36,9 +36,11 @@ func buildVersion() string {
 	return version
 }
 
-const usage = `pghop checks a PostgreSQL cluster and suggests an upgrade path. It only reads.
+const usage = `pghop shows which releases of your PostgreSQL extensions work together, and how to
+upgrade them and PostgreSQL in the right order. It only reads.
 
   pghop check      [--dsn URL] [--target 18] [--all] [--format text|json] [--fail-on high]
+  pghop together   --pg 16 postgis@3.4.2 timescaledb@2.17.2 pgvector   the same question without a database
   pghop snapshot   [--dsn URL]            save what check needs, to analyze elsewhere
   pghop check      --snapshot FILE        analyze a saved snapshot, no connection
   pghop rules copy --to URL [--from URL]  copy rules between stores
@@ -74,6 +76,8 @@ func run(ctx context.Context, args []string) (int, error) {
 	switch args[0] {
 	case "check":
 		return check(ctx, args[1:])
+	case "together":
+		return 0, together(ctx, args[1:])
 	case "snapshot":
 		fs := flag.NewFlagSet("snapshot", flag.ContinueOnError)
 		dsn := fs.String("dsn", os.Getenv("DATABASE_URL"), "connection string")
@@ -190,6 +194,49 @@ func check(ctx context.Context, args []string) (int, error) {
 		}
 	}
 	return code, nil
+}
+
+// together answers for a list of extensions instead of a database.
+func together(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("together", flag.ContinueOnError)
+	pg := fs.Int("pg", 0, "PostgreSQL major you run")
+	store := fs.String("rules", os.Getenv("PGHOP_RULES"), "rules store URL")
+	format := fs.String("format", "text", "text or json")
+	fs.SetOutput(io.Discard)
+	var names []string
+	for rest := args; len(rest) > 0; { // options may come before, after or between the names
+		if err := fs.Parse(rest); err != nil {
+			return fmt.Errorf("%w; try pghop help", err)
+		}
+		if rest = fs.Args(); len(rest) > 0 {
+			names, rest = append(names, rest[0]), rest[1:]
+		}
+	}
+	if *pg == 0 || len(names) == 0 {
+		return fmt.Errorf("usage: pghop together --pg 16 postgis@3.4.2 timescaledb pgvector")
+	}
+	if *format != "text" && *format != "json" {
+		return fmt.Errorf("unknown format %q", *format)
+	}
+	files, err := load(ctx, *store)
+	if err != nil {
+		return err
+	}
+	set, err := rules.Build(files)
+	if err != nil {
+		return err
+	}
+	t, findings, err := advise.Combine(set, *pg, names)
+	if err != nil {
+		return err
+	}
+	if *format == "json" {
+		return printJSON(struct {
+			Together *advise.Together `json:"together"`
+			Findings []advise.Finding `json:"findings"`
+		}{t, findings})
+	}
+	return report.Combination(os.Stdout, *pg, t, findings)
 }
 
 func load(ctx context.Context, url string) (map[string][]byte, error) {
