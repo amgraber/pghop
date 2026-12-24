@@ -1,53 +1,57 @@
 # pghop
 
-[![Tests](https://github.com/amgraber/pghop/actions/workflows/test.yml/badge.svg)](https://github.com/amgraber/pghop/actions/workflows/test.yml) [![Patroni, Citus and Spock upgrades](https://github.com/amgraber/pghop/actions/workflows/distributed.yml/badge.svg)](https://github.com/amgraber/pghop/actions/workflows/distributed.yml) [![Tutorial and docs](https://github.com/amgraber/pghop/actions/workflows/docs.yml/badge.svg)](https://github.com/amgraber/pghop/actions/workflows/docs.yml)
+[![Extension combinations](https://github.com/amgraber/pghop/actions/workflows/combinations.yml/badge.svg)](docs/tested-combinations.md) [![Tests](https://github.com/amgraber/pghop/actions/workflows/test.yml/badge.svg)](https://github.com/amgraber/pghop/actions/workflows/test.yml) [![Patroni, Citus and Spock upgrades](https://github.com/amgraber/pghop/actions/workflows/distributed.yml/badge.svg)](https://github.com/amgraber/pghop/actions/workflows/distributed.yml) [![Tutorial and docs](https://github.com/amgraber/pghop/actions/workflows/docs.yml/badge.svg)](https://github.com/amgraber/pghop/actions/workflows/docs.yml)
 
-pghop looks at your PostgreSQL cluster and tells you how to upgrade it safely, extensions included.
+**Which versions of your PostgreSQL extensions work together, and how do you get there?**
 
-`pg_upgrade --check` needs the new version installed next to the old one, and it misses things: it passes clusters whose upgrade then fails halfway on a monitoring view. pghop runs from your laptop weeks earlier, over a normal read-only connection, and gives you the whole path in order:
+One extension is easy. With TimescaleDB, PostGIS, pgvector and pgaudit in one database, each version has to fit the others and PostgreSQL itself. pghop works it out:
 
 ```text
-PostgreSQL 16.4
+YOUR EXTENSIONS TOGETHER
+  They all have a release for PostgreSQL 18. The release to be on, for each version:
 
-CVES: 86
-   8.8  CVE-2026-120151   PostgreSQL: plpgsql record-field type confusion allows code execution (fixed in 16.16)
-   ...
+                 installed  PG 16 (now)  PG 17   PG 18   PG 19
+    timescaledb  2.17.2     2.32.3       2.32.3  2.32.3  none
+    pgaudit      16.0       16.2         17.2 *  18.1 *  19.0 *
+    postgis      3.4.2      3.7.1        3.7.1   3.7.1   3.7.1
+    vector       0.7.0      0.8.7        0.8.7   0.8.7   0.8.7
 
-PLAN: 16.4 -> 18.7
+  * No release runs on both your PostgreSQL and that one, so it changes during the upgrade.
 
-  RESOLVE FIRST
-  ! pg_upgrade refuses tables that store reg* types
-      * app: public.jobs.handler
+  What holds you back:
+    PostgreSQL 19: timescaledb, no known release supports it yet
 
-  NOW
-  1. Update PostgreSQL 16.4 to 16.16
-  2. Then: GIN index corruption can make queries miss rows or return unrelated ones
-      * app: public.docs_search_idx
-
-  BEFORE THE MAJOR UPGRADE
-  3. Update vector 0.7.0 to 0.8.7
-      ALTER EXTENSION "vector" UPDATE TO '0.8.7';
-  ...
+  Tested: pghop's CI upgraded these together from PostgreSQL 16 to 18 on 2026-12-24.
 ```
 
-It covers:
+Then it lists what is wrong with the versions you have, and plans the way out in the right order, with the commands.
 
-- **Versions:** newer PostgreSQL and extension releases, and end-of-life dates
-- **CVEs:** the ones that affect the versions you run
-- **Known bugs:** the ones that need action, with the exact indexes to rebuild
-- **Extensions:** which release to be on before and after, in dependency order
-- **Blockers:** prepared transactions, unsupported column types, removed extensions and more
-- **Order:** extensions that must be updated before PostgreSQL, even for a minor release
-- **Your own objects:** views and functions that use system columns the new version removed
-- **Replication:** slots, subscriptions, standbys, and steps for Patroni, Citus, Spock, pglogical and CloudNativePG
-- **Side effects:** backups, removed settings, planner statistics
-- **Text sorting:** indexes that a glibc or ICU change may have broken
+Try it without a database:
 
-It has rules for PostgreSQL 14 to 19, all extensions that ship with it, and these:
+```sh
+pghop together --pg 16 timescaledb@2.17.2 pgaudit@16.0 postgis@3.4.2 pgvector@0.7.0
+```
 
-pgvector, PostGIS, TimescaleDB, Citus, Spock, pg_cron, pg_partman, pg_repack, pgaudit, hypopg, pgRouting
+## What it knows that a version list does not
 
-[Supported extensions](docs/extensions.md) lists the versions of each. Any other extension is reported as unknown, never as fine. pghop also plans the way out of PostgreSQL 12 and 13, but does not list their CVEs.
+- **Trouble between extensions.** COPY into a TimescaleDB table can crash the server when pgaudit is active. PostGIS 3.4 refuses to install while pgaudit logs.
+- **Load order.** Citus must come first in `shared_preload_libraries`, and TimescaleDB before pgaudit.
+- **Update order.** Once a TimescaleDB package is replaced, no session in that database works until its `ALTER EXTENSION` has run, so that goes first.
+- **Stops on the way.** Some extensions need the same release on both sides of a major upgrade. When none exists, pghop finds the PostgreSQL version to stop at.
+- **What a jump costs.** pg_partman 5 no longer supports trigger-based partitioning, and its update drops the privileges you granted on it. pghop says so when your update crosses that version, and only then.
+- **Bugs and CVEs** in the extension versions you run, with the indexes to rebuild.
+
+The plan is not theory. CI takes clusters with up to nine extensions from packages up to two years old to current ones, follows pghop's plan, and compares query results before and after: [tested combinations](docs/tested-combinations.md).
+
+## Which extensions
+
+pgvector, PostGIS, TimescaleDB, Citus, Spock, pg_cron, pg_partman, pg_repack, pgaudit, hypopg, pgRouting, and all that ship with PostgreSQL. See [versions and what is known about each](docs/extensions.md).
+
+Any other extension is listed as not covered, never as fine. [Ask for it](https://github.com/amgraber/pghop/issues) or [write rules for it](docs/rules-format.md).
+
+## And PostgreSQL itself
+
+Extensions mostly break when PostgreSQL moves, so the plan includes that step, for PostgreSQL 14 to 19: the minor release to be on, what `pg_upgrade` will refuse, and views that use removed system columns. pghop is not a health check for the server. It sums up the server's own CVEs in one line, and `--all` lists them.
 
 New here? Start with the [tutorial](docs/tutorial.md). The [documentation](docs/README.md) also has [flow diagrams](docs/how-it-decides.md), the [system design](docs/design.md), a [command reference](docs/commands.md) and [troubleshooting](docs/troubleshooting.md).
 
@@ -67,7 +71,7 @@ go install github.com/amgraber/pghop/cmd/pghop@latest
 export DATABASE_URL="postgres://user@host/db"   # keeps the DSN out of your shell history and process list
 pghop check
 pghop check --target 19
-pghop check --all                               # every CVE, not only the worst five
+pghop check --all                               # every CVE, also those of PostgreSQL itself
 pghop check --format json --fail-on high        # for CI: exit code 1 on high or critical findings
 ```
 
@@ -138,6 +142,7 @@ What pghop knows is in [`rules/data`](rules/data), one file per product, and eve
 - **Your own objects.** Views and functions are checked for removed system columns, by name, so a view can be listed that only looks alike. They are not checked against an extension's new version.
 - **Distributed setups.** Patroni, Citus and Spock upgrades are run for real in CI. The steps for pglogical and CloudNativePG follow their documentation only. pghop looks at one node, so run it on each.
 - **PostGIS CVEs.** Coverage is partial.
+- **Combinations.** pghop says when your set of extensions was not upgraded together in CI. That means nobody tried here, not that it fails.
 
 ## Help
 

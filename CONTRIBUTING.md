@@ -2,7 +2,7 @@
 
 ## Rules
 
-Fix or add an entry in `rules/data`, and link the upstream release note or CVE record as its source. `go test ./rules` checks the content and the layout. `go test ./rules -run ExtensionsPage -update` rewrites the list of supported extensions. See the [rules format](docs/rules-format.md).
+Fix or add an entry in `rules/data`, and link the upstream release note or CVE record as its source. `go test ./rules` checks the content and the layout. `go test ./rules -run Page -update` rewrites the list of supported extensions. See the [rules format](docs/rules-format.md).
 
 ## Code
 
