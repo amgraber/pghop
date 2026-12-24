@@ -1,0 +1,14 @@
+name: Wrong or missing rule
+description: pghop gave wrong advice, or missed a CVE, bug or upgrade step
+labels: [rules]
+body:
+  - type: input
+    attributes: {label: Product and version, placeholder: "PostgreSQL 16.4, or timescaledb 2.27.2"}
+    validations: {required: true}
+  - type: textarea
+    attributes: {label: What did pghop say, and what is right?}
+    validations: {required: true}
+  - type: input
+    attributes: {label: Source, description: "Release note, CVE record or changelog", placeholder: "https://"}
+  - type: input
+    attributes: {label: Output of pghop version}

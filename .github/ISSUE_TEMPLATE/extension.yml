@@ -1,0 +1,9 @@
+name: Add an extension
+description: Ask for rules for an extension that pghop shows as unknown
+labels: [extension]
+body:
+  - type: input
+    attributes: {label: Extension, description: "The name in pg_extension, and a link to its project"}
+    validations: {required: true}
+  - type: textarea
+    attributes: {label: Known upgrade problems, description: "Anything that went wrong for you, with links if you have them"}

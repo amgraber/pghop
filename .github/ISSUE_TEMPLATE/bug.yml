@@ -1,0 +1,12 @@
+name: Something does not work
+description: An error, a crash or a scan that stops
+body:
+  - type: markdown
+    attributes: {value: "Please leave out connection strings. A snapshot contains the names of your databases and objects."}
+  - type: textarea
+    attributes: {label: Command and message}
+    validations: {required: true}
+  - type: input
+    attributes: {label: Output of pghop version}
+  - type: input
+    attributes: {label: Output of SELECT version()}
