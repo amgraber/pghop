@@ -13,3 +13,32 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version: stable}
       - run: go install ./cmd/pghop && test/tutorial.sh
+  pages:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Links work and every diagram renders
+        run: |
+          test/docs.py diagrams "$RUNNER_TEMP/diagrams"
+          cd "$RUNNER_TEMP" && echo '{"args": ["--no-sandbox"]}' > puppeteer.json
+          npm install --silent @mermaid-js/mermaid-cli@12.2.0
+          for f in diagrams/*.mmd; do npx mmdc -q -p puppeteer.json -i "$f" -o "$f.svg"; done
+  wiki:
+    needs: [tutorial, pages]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions: {contents: write}
+    concurrency: {group: wiki}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Copy docs/ to the wiki
+        env: {TOKEN: "${{ github.token }}"}
+        run: |
+          url="https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.wiki.git"
+          git ls-remote "$url" > /dev/null 2>&1 || { echo "::notice::The wiki has no page yet. Create the first one on GitHub, then run this again."; exit 0; }
+          git clone -q "$url" "$RUNNER_TEMP/wiki" && cd "$RUNNER_TEMP/wiki"
+          git rm -q --ignore-unmatch -- '*.md'
+          "$GITHUB_WORKSPACE/test/docs.py" wiki .
+          git add -A
+          git config user.name "github-actions[bot]" && git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git diff --cached --quiet || { git commit -qm "Update from docs/ at ${GITHUB_SHA::7}" && git push -q; }

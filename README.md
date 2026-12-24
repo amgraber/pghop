@@ -43,6 +43,8 @@ It covers:
 
 It has rules for PostgreSQL 14 to 19, pgvector, PostGIS, TimescaleDB, Citus, pg_cron, pg_partman, pg_repack, pgaudit, hypopg, pgRouting and Spock. It also plans the way out of 12 and 13, but does not list their CVEs. Any other extension is reported as unknown, never as fine.
 
+New here? Start with the [tutorial](docs/tutorial.md). The [documentation](docs/README.md) also has [flow diagrams](docs/how-it-decides.md), the [system design](docs/design.md), a [command reference](docs/commands.md) and [troubleshooting](docs/troubleshooting.md).
+
 [Failures people reported](docs/real-failures.md) shows which real incidents it was tested against, and which it was not.
 
 ## Install

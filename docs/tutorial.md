@@ -48,6 +48,14 @@ pghop check
 
 Read the report from the top:
 
+```text
+PostgreSQL 16.2
+
+CVES: 87
+   8.8  CVE-2026-120151   PostgreSQL: plpgsql record-field type confusion allows code execution (fixed in 16.16)
+  ... and 82 more (use --all)
+```
+
 - **CVES** lists the known vulnerabilities in the versions you run, worst first.
 - **OTHER FINDINGS** holds known bugs and available updates.
 - **PLAN** is the way to the newest version that all your extensions support. Do the steps in order.
@@ -105,15 +113,17 @@ docker exec pghop-lab psql -U postgres -c "REINDEX INDEX CONCURRENTLY docs_searc
 pghop check
 ```
 
-The CVEs of PostgreSQL are gone, and the plan is shorter.
+From 87 CVEs, 3 are left, all in pgvector. The plan is shorter too.
 
 ## 6. Update the extension
 
-pgvector 0.7 does not support PostgreSQL 18, so it has to move first. The plan prints the command. Without a version it goes to the newest one installed:
+pgvector 0.7 does not support PostgreSQL 18, so it has to move first. The plan prints the command. It also names a bug that can corrupt vector indexes, so rebuild that one:
 
 ```sh
-docker exec pghop-lab psql -U postgres -c "ALTER EXTENSION vector UPDATE"
+docker exec pghop-lab psql -U postgres -c "ALTER EXTENSION vector UPDATE" -c "REINDEX INDEX CONCURRENTLY docs_nearest_idx"
 ```
+
+Without a version, `UPDATE` goes to the newest one installed. That can be a bigger jump than pghop suggests: the plan stays on the 0.8 line and offers 1.0 separately, because 1.0 changes defaults. In a lab that is fine. In production, use the exact command from the plan.
 
 ## 7. Upgrade to PostgreSQL 18
 
