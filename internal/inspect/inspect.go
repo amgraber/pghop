@@ -257,6 +257,9 @@ var clusterProbes = map[string]string{
 	"alter_system":   `SELECT name FROM pg_settings WHERE sourcefile LIKE '%postgresql.auto.conf'`,
 }
 
+// PartOf marks an object that belongs to an extension, so nobody is told to change it by hand.
+const PartOf = ", part of the extension "
+
 // typeColumns finds stored columns of a type, also through domains, arrays, ranges and
 // composite types, the way pg_upgrade does.
 func typeColumns(names string) string {
@@ -273,7 +276,9 @@ WITH RECURSIVE oids AS (
 		UNION ALL SELECT t.oid FROM pg_type t, pg_range r, x WHERE t.typtype = 'r' AND r.rngtypid = t.oid AND r.rngsubtype = x.oid
 	) y
 )
-SELECT format('%I.%I.%I', n.nspname, c.relname, a.attname)
+SELECT format('%I.%I.%I', n.nspname, c.relname, a.attname) || coalesce((SELECT '` + PartOf + `' || x.extname FROM pg_depend d
+	JOIN pg_extension x ON x.oid = d.refobjid WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid
+	AND d.refclassid = 'pg_extension'::regclass AND d.deptype = 'e' LIMIT 1), '')
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_attribute a ON a.attrelid = c.oid
 WHERE NOT a.attisdropped AND a.atttypid IN (SELECT oid FROM oids) AND c.relkind IN ('r', 'm', 'i')
 AND n.nspname !~ '^pg_(toast_)?temp_' AND n.nspname NOT IN ('pg_catalog', 'information_schema')`

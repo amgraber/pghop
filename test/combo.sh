@@ -168,6 +168,8 @@ follow() {
   done 3< "$dir/todo"
 }
 follow "now before"
+"$pghop" check --dsn "$dsn" --target "$to" --format json > "$dir/again.json"
+jq -e '(.plan.blockers | length == 0) and ([.plan.steps[].title] | any(test("itself is affected")) | not)' "$dir/again.json" >/dev/null || fail "something still stops pg_upgrade after updating the extensions"
 answers > "$dir/mid"
 diff "$dir/before" "$dir/mid" || fail "answers changed after updating the extensions"
 use "$old" 1

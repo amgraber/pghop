@@ -629,3 +629,18 @@ func TestLoadOrderIsReportedOnce(t *testing.T) {
 func TestRepairsFollowAnEarlyUpdate(t *testing.T) {
 	want(t, titles(analyze(t, snap("16.4", nil, "timescaledb@2.21.0"), 16).Plan.Steps), "Then: Merging chunks with different", true)
 }
+
+// TimescaleDB 2.15.0 stores a regprocedure in its own catalog. Telling people to alter that
+// table would break the extension.
+func TestTablesOfAnExtensionAreNotYoursToChange(t *testing.T) {
+	own := "_timescaledb_catalog.continuous_aggs_bucket_function.bucket_func" + inspect.PartOf + "timescaledb"
+	p := analyze(t, snap("16.16", map[string][]string{"reg_columns": {own}}, "timescaledb@2.15.0"), 18).Plan
+	if len(p.Blockers) != 0 {
+		t.Errorf("updating solves it, got %s", titles(p.Blockers))
+	}
+	want(t, titles(p.Steps), "before: timescaledb itself is affected", true)
+	p = analyze(t, snap("16.16", map[string][]string{"reg_columns": {own, "public.jobs.handler"}}, "timescaledb@2.32.3"), 18).Plan
+	if len(p.Blockers) != 2 || strings.Contains(strings.Join(p.Blockers[1].Objects, ""), "timescaledb") {
+		t.Errorf("got %+v", p.Blockers)
+	}
+}

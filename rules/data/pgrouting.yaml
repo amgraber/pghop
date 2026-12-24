@@ -23,7 +23,7 @@ bugs:
     severity: "high"
     fixed: ["4.0.3"]
     title: "The A* and bidirectional functions return every step twice and add up both costs, on undirected graphs whose two costs differ"
-    action: "Affects pgr_aStar, pgr_bdAstar, pgr_bdDijkstra and their Cost variants with directed => false. pgr_dijkstra is not affected. Recompute stored results. It was confirmed on 4.0.0, and how far back it goes is not documented."
+    action: "Affects pgr_aStar, pgr_bdAstar, pgr_bdDijkstra and their Cost variants with directed => false. pgr_dijkstra is not affected. Recompute stored results. pghop's tests reproduced it on 3.6.1, so it is older than the 4.x releases."
     source: "https://github.com/pgRouting/pgrouting/issues/3180"
   - id: "PGROUTING-3101"
     severity: "medium"
