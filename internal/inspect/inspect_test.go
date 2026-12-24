@@ -222,7 +222,7 @@ func TestReplacedLibraryIsExplained(t *testing.T) {
 	if !strings.Contains(err.Error(), "ALTER EXTENSION timescaledb UPDATE") || !strings.Contains(err.Error(), "2.17.1 is gone") {
 		t.Errorf("got %v", err)
 	}
-	if other := errors.New("no route to host"); explain(other) != other {
+	if other := errors.New("no route to host"); !errors.Is(explain(other), other) || explain(other).Error() != other.Error() {
 		t.Error("other errors must stay as they are")
 	}
 }

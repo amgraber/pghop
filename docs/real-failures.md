@@ -5,6 +5,8 @@ Each case comes from a public report. "Real run" means it was reproduced or repl
 | What went wrong | Source | What pghop does | Tested |
 |---|---|---|---|
 | TimescaleDB jobs all fail after the November 2026 minor releases | [TimescaleDB](https://github.com/timescale/timescaledb/pull/11015) | Puts the TimescaleDB update before the PostgreSQL one | Real run: 2.27.2 on 16.16 failed 4 of 4 jobs; after the plan all succeeded, also on 18.7 |
+| After a package update every session fails with `could not access file "$libdir/timescaledb-…"` | pghop's own [combination tests](tested-combinations.md) | Updates TimescaleDB before every other extension, and explains the error | Real run: 2.15.2 and 2.17.1 to 2.32.0 |
+| `CREATE EXTENSION postgis` stops because pgaudit logs | pghop's own [combination tests](tested-combinations.md) | Names it when both are installed | Real run: PostGIS 3.4.2 |
 | The pg_partman worker dies on every run after the same releases | [pg_partman](https://github.com/pgpartman/pg_partman/issues/891) | Same, but only if the worker is preloaded | Real run: reproduced with 5.5.0, gone with 5.5.1 |
 | C extensions break because that release changed their interface | [pganalyze](https://pganalyze.com/blog/5mins-postgres-18-7-security-release-cve-2026-6460) | Lists your outside extensions and says to install rebuilt ones in the same step | Unit test |
 | `pg_upgrade --check` passes, then the upgrade dies on a monitoring view | [Aurora 15 to 16](https://medium.com/@dhiraj_db) | Names views and functions that use removed system columns | Real run: 16 to 18, 14 to 19 and others |

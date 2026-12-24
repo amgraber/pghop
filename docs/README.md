@@ -1,6 +1,6 @@
 # pghop documentation
 
-pghop looks at a PostgreSQL cluster over a read-only connection and tells you how to upgrade it safely, extensions included.
+pghop shows which releases of your PostgreSQL extensions work together, and how to upgrade them and PostgreSQL in the right order. It connects read-only.
 
 ## Learn
 
@@ -10,6 +10,7 @@ pghop looks at a PostgreSQL cluster over a read-only connection and tells you ho
 ## Use
 
 - [Supported extensions](extensions.md): which ones, which versions, and what is known about each
+- [Tested combinations](tested-combinations.md): extensions that were upgraded together for real
 - [Commands](commands.md): every option, exit code and output format
 - [Audits](compliance.md): patch deadlines, accepted risks and a dated report
 - [Troubleshooting](troubleshooting.md): messages you may see and what to do

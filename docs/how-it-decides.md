@@ -23,6 +23,27 @@ flowchart TD
 
 The scan and the decision are separate. A scan never needs the rules, and a decision never needs the server. That is why a snapshot taken in a closed network gives the same answer elsewhere.
 
+## All extensions together
+
+For the running major and every later one, pghop picks a release of each extension with the rules further down. The table and the plan use the same choice, so they always agree.
+
+```mermaid
+flowchart TD
+    a[Next PostgreSQL major] --> b{Does every extension<br/>have a release for it?}
+    b -->|no| c[Name the ones that hold it back]
+    b -->|yes| d{Must one run the same release<br/>on both sides, and none does?}
+    d -->|yes| e{Does a stop at a major<br/>in between solve it?}
+    e -->|yes| f[Show it as reachable via that major]
+    e -->|no| c
+    d -->|no| g[Show the releases]
+    g --> h{Upgraded together in CI?}
+    f --> h
+    h -->|yes| i[Say when]
+    h -->|no| j[Say that nobody tried]
+```
+
+An extension without rules is listed as not covered, and nothing is promised for the whole set.
+
 ## The order of a plan
 
 ```mermaid
