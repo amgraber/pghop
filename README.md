@@ -136,12 +136,13 @@ What pghop knows is in [`rules/data`](rules/data), one file per product, and eve
 - **Rules have a date.** pghop knows what its rules know, prints how old they are, and warns after 30 days.
 - **Backports.** Distributions and cloud providers fix CVEs without changing the upstream version, so some CVEs shown may already be fixed for you.
 - **Cloud catalogs.** pghop does not know which versions your provider offers.
-- **Loaded library.** It reads an extension's SQL version, which can differ from the library on disk.
+- **Loaded library.** It reads an extension's SQL version, which can differ from the library on disk. For Citus it also reads the package release, and for pg_cron it recognizes 1.6.8 and later. Otherwise it asks you to check.
 - **Past repairs.** If you already updated past a bug that needed a REINDEX, pghop cannot tell whether you ran it.
 - **Text sorting.** PostgreSQL 14 and older do not record a version for the database default, so pghop says it cannot tell. Indexes that sort text only inside a `WHERE` clause are not listed.
 - **Your own objects.** Views and functions are checked for removed system columns, by name, so a view can be listed that only looks alike. They are not checked against an extension's new version.
 - **Distributed setups.** Patroni, Citus and Spock upgrades are run for real in CI. The steps for pglogical and CloudNativePG follow their documentation only. pghop looks at one node, so run it on each.
 - **PostGIS CVEs.** Coverage is partial.
+- **Your data.** The tests use made-up data on one server without traffic.
 - **Combinations.** pghop says when your set of extensions was not upgraded together in CI. That means nobody tried here, not that it fails.
 
 ## Help

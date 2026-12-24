@@ -5,7 +5,9 @@ Each case comes from a public report. "Real run" means it was reproduced or repl
 | What went wrong | Source | What pghop does | Tested |
 |---|---|---|---|
 | TimescaleDB jobs all fail after the November 2026 minor releases | [TimescaleDB](https://github.com/timescale/timescaledb/pull/11015) | Puts the TimescaleDB update before the PostgreSQL one | Real run: 2.27.2 on 16.16 failed 4 of 4 jobs; after the plan all succeeded, also on 18.7 |
-| After a package update every session fails with `could not access file "$libdir/timescaledb-…"` | pghop's own [combination tests](tested-combinations.md) | Updates TimescaleDB before every other extension, and explains the error | Real run: 2.15.2 and 2.17.1 to 2.32.0 |
+| After a package update every session fails with `could not access file "$libdir/timescaledb-…"` | pghop's own [combination tests](tested-combinations.md) | Updates TimescaleDB before every other extension, and explains the error | Real run: 2.15.2 to 2.32.0 |
+| pgRouting returns every step twice and adds up both costs | [pgRouting](https://github.com/pgRouting/pgrouting/issues/3180) | Names the bug and the release that fixes it | Real run: 11 steps instead of 6 on 3.6.1 and 3.6.2, right on 4.0.3 |
+| `pg_upgrade` refuses a table in TimescaleDB's own catalog | pghop's own [combination tests](tested-combinations.md) | Says to update TimescaleDB, and not to touch its tables | Real run: 2.15.0 on 16 to 2.32 on 18 |
 | `CREATE EXTENSION postgis` stops because pgaudit logs | pghop's own [combination tests](tested-combinations.md) | Names it when both are installed | Real run: PostGIS 3.4.2 |
 | The pg_partman worker dies on every run after the same releases | [pg_partman](https://github.com/pgpartman/pg_partman/issues/891) | Same, but only if the worker is preloaded | Real run: reproduced with 5.5.0, gone with 5.5.1 |
 | C extensions break because that release changed their interface | [pganalyze](https://pganalyze.com/blog/5mins-postgres-18-7-security-release-cve-2026-6460) | Lists your outside extensions and says to install rebuilt ones in the same step | Unit test |
