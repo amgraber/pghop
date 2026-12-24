@@ -1,5 +1,7 @@
 # pghop
 
+[![Tests](https://github.com/amgraber/pghop/actions/workflows/test.yml/badge.svg)](https://github.com/amgraber/pghop/actions/workflows/test.yml) [![Patroni, Citus and Spock upgrades](https://github.com/amgraber/pghop/actions/workflows/distributed.yml/badge.svg)](https://github.com/amgraber/pghop/actions/workflows/distributed.yml) [![Tutorial and docs](https://github.com/amgraber/pghop/actions/workflows/docs.yml/badge.svg)](https://github.com/amgraber/pghop/actions/workflows/docs.yml)
+
 pghop looks at your PostgreSQL cluster and tells you how to upgrade it safely, extensions included.
 
 `pg_upgrade --check` needs the new version installed next to the old one, and it misses things: it passes clusters whose upgrade then fails halfway on a monitoring view. pghop runs from your laptop weeks earlier, over a normal read-only connection, and gives you the whole path in order:
