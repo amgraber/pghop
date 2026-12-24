@@ -576,3 +576,56 @@ func TestLoadOrderInThePlan(t *testing.T) {
 		}
 	}
 }
+
+func TestPackagesBehindTheSQLVersion(t *testing.T) {
+	cron := func(pkg string) *Report {
+		s := snap("16.16", nil, "pg_cron@1.6")
+		s.Databases[0].Extensions[0].Package = pkg
+		return analyze(t, s, 16)
+	}
+	// Nobody can tell from SQL, so one finding asks, and no bug is claimed.
+	want(t, ids(cron("")), "PACKAGE-pg_cronpackage", true)
+	want(t, ids(cron("")), "CRON-370", false)
+	// A setting proves 1.6.8 or later.
+	if r := cron("1.6.8+"); len(r.Findings) != 0 || len(r.Plan.Steps) != 0 {
+		t.Errorf("1.6.8 is current: %s / %s", ids(r), titles(r.Plan.Steps))
+	}
+	// Known for sure: name the bugs, and say to update the package.
+	want(t, ids(cron("1.6.5")), "CRON-370", true)
+	want(t, ids(cron("1.6.5")), "CRON-365", false)
+	want(t, ids(cron("1.6.5")), "PACKAGE-", false)
+	want(t, titles(cron("1.6.5").Plan.Steps), "Update the pg_cron package from 1.6.5 to 1.6.8", true)
+}
+
+func TestCombineTakesPackageVersions(t *testing.T) {
+	g, fs, err := Combine(set(t), 16, []string{"pg_cron@1.6.4", "citus@12.1.10"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cells(g, "pg_cron") == "none none none none" || !strings.HasPrefix(cells(g, "citus"), "12.1.18 ") {
+		t.Errorf("got %+v", g.Rows)
+	}
+	want(t, ids(&Report{Findings: fs}), "CRON-370", true)
+}
+
+// Two databases with different versions still have one load order.
+func TestLoadOrderIsReportedOnce(t *testing.T) {
+	s := snap("14.25", nil, "timescaledb@2.13.0", "pgaudit@1.6.4")
+	d := snap("14.25", nil, "timescaledb@2.13.1").Databases[0]
+	d.Name = "other"
+	s.Databases = append(s.Databases, d)
+	s.Preload = []string{"pgaudit", "timescaledb"}
+	r := analyze(t, s, 18)
+	if n := strings.Count(ids(r), "ORDER-"); n != 1 {
+		t.Errorf("reported %d times", n)
+	}
+	if r.Plan.Then == nil {
+		t.Fatal("this path needs two upgrades")
+	}
+	want(t, titles(r.Plan.Steps), "Change the load order", true)
+	want(t, titles(r.Plan.Then.Steps), "Change the load order", false) // done in the first one
+}
+
+func TestRepairsFollowAnEarlyUpdate(t *testing.T) {
+	want(t, titles(analyze(t, snap("16.4", nil, "timescaledb@2.21.0"), 16).Plan.Steps), "Then: Merging chunks with different", true)
+}

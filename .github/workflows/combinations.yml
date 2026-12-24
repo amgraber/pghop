@@ -18,8 +18,9 @@ jobs:
         include:
           # TimescaleDB, pgRouting and pg_repack have no release for PostgreSQL 19 yet.
           - {from: 16, to: 17, extensions: "timescaledb postgis pgrouting vector pg_partman pg_cron pg_repack pgaudit hypopg"}
-          - {from: 16, to: 18, extensions: "timescaledb postgis pgrouting vector pg_partman pg_cron pg_repack pgaudit hypopg"}
-          - {from: 17, to: 18, extensions: "timescaledb postgis pgrouting vector pg_partman pg_cron pg_repack pgaudit hypopg"}
+          # tsl: TimescaleDB with compression, continuous aggregates and jobs, from its own packages.
+          - {from: 16, to: 18, tsl: 1, extensions: "timescaledb postgis pgrouting vector pg_partman pg_cron pg_repack pgaudit hypopg"}
+          - {from: 17, to: 18, tsl: 1, extensions: "timescaledb postgis pgrouting vector pg_partman pg_cron pg_repack pgaudit hypopg"}
           - {from: 14, to: 18, extensions: "postgis pgrouting vector pg_partman pg_cron pg_repack pgaudit hypopg"}
           - {from: 15, to: 18, extensions: "postgis pgrouting vector pg_partman pg_cron pg_repack pgaudit hypopg"}
           - {from: 16, to: 19, extensions: "postgis vector pg_partman pg_cron pgaudit hypopg"}
@@ -29,6 +30,8 @@ jobs:
     env:
       FROM: ${{ matrix.from }}
       TO: ${{ matrix.to }}
+      TSL: ${{ matrix.tsl }}
+      SCALE: 50
       OLD: /usr/lib/postgresql/${{ matrix.from }}/bin
       NEW: /usr/lib/postgresql/${{ matrix.to }}/bin
       EXTENSIONS: ${{ matrix.extensions }}

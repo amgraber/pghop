@@ -18,7 +18,7 @@ import (
 
 // Finding is one thing the user should know about the running cluster.
 type Finding struct {
-	Kind      string   `json:"kind"` // cve, bug, update, eol, dependency, order, collation or unknown
+	Kind      string   `json:"kind"` // cve, bug, update, eol, dependency, order, package, collation or unknown
 	ID        string   `json:"id,omitempty"`
 	Product   string   `json:"product"`
 	Severity  string   `json:"severity"`
@@ -85,6 +85,7 @@ type Item struct {
 
 type installed struct {
 	name, version string
+	pkg           string // the release, when version does not name it
 	dbs           []string
 	requires      []string
 	libs          map[string]string
@@ -185,7 +186,7 @@ func route(s *inspect.Snapshot, r *rules.Set, exts []installed, from, to rules.L
 	p := plan(s, r, exts, from, mid)
 	// Extensions already moved in the first upgrade, and it rebuilt what needed rebuilding.
 	after, _ := bridge(s, r, exts, s.Version, src, m)
-	next := arrive(s, mid.Latest, after)
+	next := arrive(s, mid.Latest, after, preloadOrder(s, r, exts))
 	then := route(next, r, inOrder(next, r), mid, to)
 	p.Then = &then
 	return p
@@ -222,15 +223,15 @@ func bridge(s *inspect.Snapshot, r *rules.Set, exts []installed, server string, 
 }
 
 // arrive is the snapshot as it will look after the first of two upgrades.
-func arrive(s *inspect.Snapshot, v string, exts []installed) *inspect.Snapshot {
+func arrive(s *inspect.Snapshot, v string, exts []installed, order []string) *inspect.Snapshot {
 	n := *s
-	n.Version, n.Databases = v, nil
+	n.Version, n.Databases, n.Preload = v, nil, order // the first plan has put it right
 	for _, d := range s.Databases {
 		d.Extensions = slices.Clone(d.Extensions)
 		for i := range d.Extensions {
 			for _, e := range exts {
 				if e.name == d.Extensions[i].Name && slices.Contains(e.dbs, d.Name) {
-					d.Extensions[i].Version = e.version
+					d.Extensions[i].Version, d.Extensions[i].Package = e.version, ""
 				}
 			}
 		}
@@ -280,7 +281,21 @@ const (
 	notAffected status = iota
 	affected
 	unconfirmed
+	hidden // depends on the package, which the version does not show
 )
+
+// real is the release to judge: the package if it is known for sure.
+func (e installed) real() string {
+	if e.pkg != "" && !strings.HasSuffix(e.pkg, "+") {
+		return e.pkg
+	}
+	return e.version
+}
+
+// hides reports whether a version stands for several packages.
+func hides(d *rules.Doc, v string) bool {
+	return slices.ContainsFunc(d.Lines, func(l rules.Line) bool { return l.Package != "" && l.Latest == v })
+}
 
 // check decides whether version v of a product is affected, and which release fixes it.
 func check(d *rules.Doc, a rules.Advisory, v string) (status, string) {
@@ -297,6 +312,9 @@ func check(d *rules.Doc, a rules.Advisory, v string) (status, string) {
 	for _, f := range a.Fixed {
 		if d.LineOf(f) == line {
 			if version.Less(v, f) {
+				if hides(d, v) {
+					return hidden, f
+				}
 				return affected, f
 			}
 			return notAffected, ""
@@ -323,7 +341,7 @@ func collect(s *inspect.Snapshot) []installed {
 			if !ok {
 				i = len(out)
 				idx[k] = i
-				out = append(out, installed{name: e.Name, version: e.Version, requires: e.Requires, libs: e.Libs})
+				out = append(out, installed{name: e.Name, version: e.Version, pkg: e.Package, requires: e.Requires, libs: e.Libs})
 			}
 			out[i].dbs = append(out[i].dbs, d.Name)
 		}
@@ -595,7 +613,8 @@ func extensionFindings(s *inspect.Snapshot, r *rules.Set, exts, all []installed)
 			}
 			f := Finding{Kind: "cve", ID: a.ID, Product: e.name, Severity: severity(a), CVSS: a.CVSS, Component: a.Component,
 				Title: a.Title, Installed: e.version, Source: a.Source}
-			switch st, fixed := check(d, a, e.version); st {
+			f.Installed = e.real()
+			switch st, fixed := check(d, a, e.real()); st {
 			case affected:
 				f.FixedIn = fixed
 				out = append(out, f)
@@ -607,16 +626,42 @@ func extensionFindings(s *inspect.Snapshot, r *rules.Set, exts, all []installed)
 		if e.name != d.Extension {
 			continue
 		}
-		out = append(out, bugFindings(s, d, e.name, e.version, all)...)
+		out = append(out, bugFindings(s, d, e.name, e.real(), all)...)
+		if f := hiddenPackage(d, e); f != nil {
+			out = append(out, *f)
+		}
 		for _, l := range d.Lines {
-			if l.Supports(major) && version.Less(e.version, l.Latest) {
-				out = append(out, Finding{Kind: "update", Product: e.name, Severity: "low", Installed: e.version, FixedIn: l.Latest,
+			if l.Supports(major) && (version.Less(e.version, l.Latest) || oldPackage(e, l)) {
+				out = append(out, Finding{Kind: "update", Product: e.name, Severity: "low", Installed: e.real(), FixedIn: l.Install(),
 					Title: "A newer release is available for this PostgreSQL version", Source: d.LinesSource})
 				break
 			}
 		}
 	}
 	return out
+}
+
+// oldPackage reports a package that is behind although the SQL version is current.
+func oldPackage(e installed, l rules.Line) bool {
+	return e.version == l.Latest && l.Package != "" && e.real() != e.version && version.Less(e.pkg, l.Package)
+}
+
+// hiddenPackage gathers what depends on a package nobody can see from SQL into one finding,
+// so that a patched server is not blamed for each of them.
+func hiddenPackage(d *rules.Doc, e installed) *Finding {
+	var old []string
+	for _, a := range append(slices.Clone(d.CVEs), d.Bugs...) {
+		if st, f := check(d, a, e.real()); st == hidden && (e.pkg == "" || version.Less(e.pkg, f)) {
+			old = append(old, "before "+f+": "+a.Title)
+		}
+	}
+	if len(old) == 0 {
+		return nil
+	}
+	i := slices.IndexFunc(d.Lines, func(l rules.Line) bool { return l.Latest == e.version })
+	return &Finding{Kind: "package", ID: "PACKAGE-" + e.name, Product: e.name, Severity: "low", Installed: e.version,
+		Title:  fmt.Sprintf("Check that your package is %s, which SQL version %s does not show", d.Lines[i].Package, e.version),
+		Action: "Ask your package manager, for example: dpkg -l | grep postgresql. Older packages have these problems:", Objects: old, Source: d.LinesSource}
 }
 
 // defaultTarget is the newest major that has had at least one minor release and that
@@ -747,6 +792,7 @@ func plan(s *inspect.Snapshot, r *rules.Set, exts []installed, from, to rules.Li
 		p.Steps = append(p.Steps, Step{Phase: "now", Title: fmt.Sprintf("Update %s %s to %s before PostgreSQL itself", e.name, e.version, l.Install()),
 			Detail: join(b.Title+".", d.How, l.Notes), Commands: update(d, l, e.dbs, true), Source: b.Source})
 		p.Steps = append(p.Steps, crossings(s, d, e.version, l.Latest, "after", "now")...)
+		p.Steps = append(p.Steps, followUps(s, d, e, exts, "now")...)
 	}
 
 	for _, f := range preloadFindings(s, r, exts) { // takes a restart, and a minor update brings one
@@ -816,17 +862,18 @@ func plan(s *inspect.Snapshot, r *rules.Set, exts []installed, from, to rules.Li
 				p.Steps = append(p.Steps, crossings(s, d, e.version, l.Latest, "before", st.Phase)...)
 				p.Steps = append(append(p.Steps, st), crossings(s, d, e.version, l.Latest, "after", st.Phase)...)
 			}
-			for _, f := range bugFindings(s, d, e.name, e.version, exts) {
-				if f.server || f.Action == "" || f.Severity == "low" { // over once the update is in
-					continue
-				}
-				then := Step{Phase: st.Phase, Title: "Then: " + f.Title, Detail: f.Action, Objects: f.Objects, Source: f.Source}
-				if shared {
-					p.Steps = append(p.Steps, then)
-				} else {
-					post = append(post, then)
-				}
+			if then := followUps(s, d, e, exts, st.Phase); shared {
+				p.Steps = append(p.Steps, then...)
+			} else {
+				post = append(post, then...)
 			}
+		} else if oldPackage(e, l) {
+			ph := "before"
+			if dst == src {
+				ph = "now"
+			}
+			p.Steps = append(p.Steps, Step{Phase: ph, Title: fmt.Sprintf("Update the %s package from %s to %s and restart PostgreSQL", e.name, e.pkg, l.Package),
+				Detail: join("The SQL version stays the same, so there is no ALTER EXTENSION to run.", d.How), Source: d.LinesSource})
 		}
 		for _, n := range d.Lines {
 			if !n.Supports(dst) || !version.Less(l.Latest, n.Latest) {
@@ -953,6 +1000,18 @@ func newest(have string, l rules.Line) string {
 		return have
 	}
 	return l.Install()
+}
+
+// followUps are the repairs left to do once an update has fixed a bug.
+func followUps(s *inspect.Snapshot, d *rules.Doc, e installed, exts []installed, phase string) []Step {
+	var out []Step
+	for _, f := range bugFindings(s, d, e.name, e.real(), exts) {
+		if f.server || f.Action == "" || f.Severity == "low" { // over once the update is in
+			continue
+		}
+		out = append(out, Step{Phase: phase, Title: "Then: " + f.Title, Detail: f.Action, Objects: f.Objects, Source: f.Source})
+	}
+	return out
 }
 
 func join(parts ...string) string {
