@@ -7,11 +7,13 @@ import (
 
 // Tested is one upgrade of several extensions together that pghop's CI ran for real.
 type Tested struct {
-	From       int           `yaml:"from" json:"from"`
-	To         int           `yaml:"to" json:"to"`
-	Date       string        `yaml:"date" json:"date"`
-	Run        string        `yaml:"run" json:"run"`
-	Extensions []TestedMoves `yaml:"extensions" json:"extensions"`
+	From int    `yaml:"from" json:"from"`
+	To   int    `yaml:"to" json:"to"`
+	Date string `yaml:"date" json:"date"`
+	Run  string `yaml:"run" json:"run"`
+	// Compression says whether TimescaleDB came with it, from its makers' packages.
+	Compression bool          `yaml:"compression" json:"compression,omitempty"`
+	Extensions  []TestedMoves `yaml:"extensions" json:"extensions"`
 }
 
 // TestedMoves is one extension's version before and after.

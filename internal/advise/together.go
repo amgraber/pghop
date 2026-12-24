@@ -64,6 +64,9 @@ func together(s *inspect.Snapshot, r *rules.Set, exts []installed, target int) *
 			k := e.name + " " + e.version
 			if rows[k] == nil {
 				rows[k] = &FitRow{Name: e.name, Installed: e.version}
+				if e.pkg != "" {
+					rows[k].Installed = e.pkg
+				}
 				order = append(order, k)
 			}
 		}
@@ -163,11 +166,13 @@ func position(list []string, lib string) int {
 // preloadFindings reports extensions that are loaded in an order they do not support.
 func preloadFindings(s *inspect.Snapshot, r *rules.Set, exts []installed) []Finding {
 	var out []Finding
+	seen := map[string]bool{} // databases can have different versions, but there is one order
 	for _, e := range exts {
 		d := r.ForExtension(e.name)
-		if d == nil || d.Extension != e.name || d.Preload == nil {
+		if d == nil || d.Extension != e.name || d.Preload == nil || seen[e.name] {
 			continue
 		}
+		seen[e.name] = true
 		me := position(s.Preload, d.Preload.Library)
 		for _, b := range d.Preload.Before {
 			if at := position(s.Preload, b); me >= 0 && at >= 0 && at < me {
@@ -261,6 +266,11 @@ func Combine(r *rules.Set, major int, names []string) (*Together, []Finding, err
 		if d := r.ForExtension(n); d != nil && d.Extension == n {
 			for need := range d.Lines[0].Needs {
 				e.Requires = append(e.Requires, need)
+			}
+			for _, l := range d.Lines { // people name the package, and rules go by the SQL version
+				if l.Package != "" && v != "" && v != l.Latest && d.LineOf(v) == l.Line {
+					e.Version, e.Package = l.Latest, v
+				}
 			}
 		}
 		db.Extensions = append(db.Extensions, e)

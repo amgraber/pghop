@@ -80,6 +80,8 @@ type Extension struct {
 	Requires []string `json:"requires,omitempty"`
 	// AvailableRequires lists what the Available version needs, installed or not.
 	AvailableRequires []string `json:"available_requires,omitempty"`
+	// Package is the installed release when Version does not name it. "1.6.8+" means at least that.
+	Package string `json:"package,omitempty"`
 	// Libs holds system library versions the extension reports, such as geos.
 	Libs map[string]string `json:"libs,omitempty"`
 }
@@ -432,6 +434,11 @@ func database(ctx context.Context, dsn, name string, num int) (*Database, []stri
 	}}})...)
 	for i := range d.Extensions {
 		e := &d.Extensions[i]
+		if q := packageHints[e.Name]; q != "" {
+			if err := c.QueryRowContext(ctx, q).Scan(&e.Package); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				_ = c.begin(ctx)
+			}
+		}
 		for lib := range libFuncs[e.Name] {
 			call := libs[[2]string{e.Name, lib}]
 			if call == "" {
@@ -442,7 +449,9 @@ func database(ctx context.Context, dsn, name string, num int) (*Database, []stri
 				_ = c.begin(ctx) // a broken library must not stop the scan; the version stays unknown
 				continue
 			}
-			if v.Valid {
+			if lib == ownPackage { // "Citus 12.1.18 on x86_64-pc-linux-gnu, ..."
+				e.Package = releaseRE.FindString(v.String)
+			} else if v.Valid {
 				if e.Libs == nil {
 					e.Libs = map[string]string{}
 				}
@@ -496,7 +505,17 @@ AND (co.is_default OR used.names IS NOT NULL)
 ORDER BY co.is_default DESC, co.name`
 
 // libFuncs maps an extension to the function that reports each library's version.
-var libFuncs = map[string]map[string]string{"postgis": {"geos": "postgis_geos_version"}}
+var libFuncs = map[string]map[string]string{"postgis": {"geos": "postgis_geos_version"}, "citus": {ownPackage: "citus_version"}}
+
+// ownPackage stands for the extension's own release instead of a library's.
+const ownPackage = "package"
+
+// packageHints recognize a release by something that only it and later ones have.
+var packageHints = map[string]string{
+	"pg_cron": `SELECT '1.6.8+' FROM pg_settings WHERE name = 'cron.match_dom_and_dow'`,
+}
+
+var releaseRE = regexp.MustCompile(`[0-9]+(\.[0-9]+)+`)
 
 // libQuery finds those functions. It only accepts one that belongs to the extension, never a lookalike.
 func libQuery() string {
