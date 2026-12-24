@@ -9,6 +9,7 @@ pghop looks at a PostgreSQL cluster over a read-only connection and tells you ho
 
 ## Use
 
+- [Supported extensions](extensions.md): which ones, which versions, and what is known about each
 - [Commands](commands.md): every option, exit code and output format
 - [Audits](compliance.md): patch deadlines, accepted risks and a dated report
 - [Troubleshooting](troubleshooting.md): messages you may see and what to do

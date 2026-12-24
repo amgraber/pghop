@@ -40,7 +40,7 @@ A newer package is installed, but the database still uses the old version of the
 Distributions sometimes fix a problem without changing the version number, and pghop only sees the version. Check your vendor's advisory, then [accept the finding](compliance.md#policy-file) with that as the reason.
 
 **An extension says "Confirm it supports PostgreSQL ..."**
-There are no rules for it, so pghop cannot vouch for it. Check its documentation. You can also [add rules](rules-format.md) and use them with `--rules file:./rules`.
+It is not one of the [supported extensions](extensions.md), so pghop cannot vouch for it. Check its documentation. You can also [add rules](rules-format.md) and use them with `--rules file:./rules`.
 
 **Why does the plan not go to the newest PostgreSQL?**
 Without `--target`, pghop picks the newest major that has had a minor release and that all your known extensions support. Use `--target` to ask for another one and see what is in the way.

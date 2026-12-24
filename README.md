@@ -41,7 +41,11 @@ It covers:
 - **Side effects:** backups, removed settings, planner statistics
 - **Text sorting:** indexes that a glibc or ICU change may have broken
 
-It has rules for PostgreSQL 14 to 19, pgvector, PostGIS, TimescaleDB, Citus, pg_cron, pg_partman, pg_repack, pgaudit, hypopg, pgRouting and Spock. It also plans the way out of 12 and 13, but does not list their CVEs. Any other extension is reported as unknown, never as fine.
+It has rules for PostgreSQL 14 to 19, all extensions that ship with it, and these:
+
+pgvector, PostGIS, TimescaleDB, Citus, Spock, pg_cron, pg_partman, pg_repack, pgaudit, hypopg, pgRouting
+
+[Supported extensions](docs/extensions.md) lists the versions of each. Any other extension is reported as unknown, never as fine. pghop also plans the way out of PostgreSQL 12 and 13, but does not list their CVEs.
 
 New here? Start with the [tutorial](docs/tutorial.md). The [documentation](docs/README.md) also has [flow diagrams](docs/how-it-decides.md), the [system design](docs/design.md), a [command reference](docs/commands.md) and [troubleshooting](docs/troubleshooting.md).
 

@@ -2,7 +2,7 @@ product: "postgis"
 extension: "postgis"
 family: ["postgis_raster", "postgis_topology", "postgis_sfcgal", "postgis_tiger_geocoder", "address_standardizer", "address_standardizer_data_us"]
 as_of: "2026-12-23"
-coverage: "Four CVEs found by hand, so expect gaps. Fixed versions on the 3.4 to 3.6 branches were matched from PostGIS release notes, not from the CVE records."
+coverage: "Five CVEs found by hand, so expect gaps. Fixed versions on the 3.4 to 3.6 branches were matched from PostGIS release notes, not from the CVE records."
 
 lines:
   - {line: "3.7", latest: "3.7.1", pg: [14, 19], libs: {geos: "3.10"}, drops: ["address_standardizer", "address_standardizer_data_us"], notes: "address_standardizer moved to its own project."}
