@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 REPO = "https://github.com/amgraber/pghop/blob/main/"
 PAGES = {  # file in docs/ -> wiki page, in sidebar order
-    "README.md": "Home", "tutorial.md": "Tutorial", "extensions.md": "Supported-extensions", "how-it-decides.md": "How-it-decides", "commands.md": "Commands",
+    "README.md": "Home", "tutorial.md": "Tutorial", "extensions.md": "Supported-extensions", "tested-combinations.md": "Tested-combinations", "how-it-decides.md": "How-it-decides", "commands.md": "Commands",
     "compliance.md": "Audits", "troubleshooting.md": "Troubleshooting", "design.md": "System-design",
     "real-failures.md": "Failures-people-reported", "rules-format.md": "Rules-format",
 }

@@ -1,0 +1,54 @@
+# Upgrades clusters that use many extensions at once, from the oldest packages that still
+# exist to the newest, by following pghop's plan. Results: docs/tested-combinations.md
+name: combinations
+on:
+  push:
+    branches: [main]
+    paths: ["test/combo*.sh", ".github/workflows/combinations.yml", "internal/**", "rules/data/**"]
+  pull_request:
+    paths: ["test/combo*.sh", ".github/workflows/combinations.yml", "internal/**", "rules/data/**"]
+  schedule: [{cron: "11 3 * * 5"}] # new extension releases can break a combination
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  upgrade:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # TimescaleDB, pgRouting and pg_repack have no release for PostgreSQL 19 yet.
+          - {from: 16, to: 17, extensions: "timescaledb postgis pgrouting vector pg_partman pg_cron pg_repack pgaudit hypopg"}
+          - {from: 16, to: 18, extensions: "timescaledb postgis pgrouting vector pg_partman pg_cron pg_repack pgaudit hypopg"}
+          - {from: 17, to: 18, extensions: "timescaledb postgis pgrouting vector pg_partman pg_cron pg_repack pgaudit hypopg"}
+          - {from: 14, to: 18, extensions: "postgis pgrouting vector pg_partman pg_cron pg_repack pgaudit hypopg"}
+          - {from: 15, to: 18, extensions: "postgis pgrouting vector pg_partman pg_cron pg_repack pgaudit hypopg"}
+          - {from: 16, to: 19, extensions: "postgis vector pg_partman pg_cron pgaudit hypopg"}
+          - {from: 18, to: 19, extensions: "postgis vector pg_partman pg_cron pgaudit hypopg"}
+    name: PostgreSQL ${{ matrix.from }} to ${{ matrix.to }}
+    runs-on: ubuntu-24.04 # its archive has packages from 2024
+    env:
+      FROM: ${{ matrix.from }}
+      TO: ${{ matrix.to }}
+      OLD: /usr/lib/postgresql/${{ matrix.from }}/bin
+      NEW: /usr/lib/postgresql/${{ matrix.to }}/bin
+      EXTENSIONS: ${{ matrix.extensions }}
+      RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version: stable}
+      - run: go build -o pghop ./cmd/pghop
+      - name: Install the oldest packages
+        run: |
+          test/combo-install.sh newest "$TO" "$EXTENSIONS"
+          test/combo-install.sh oldest "$FROM" "$EXTENSIONS" # last, because installing others can update these
+      - name: Build a cluster that uses all of them
+        run: |
+          mkdir "$RUNNER_TEMP/c" && echo "DIR=$RUNNER_TEMP/c" >> "$GITHUB_ENV"
+          DIR="$RUNNER_TEMP/c" test/combo.sh setup "$OLD" "$NEW" "$EXTENSIONS"
+      - name: Update the packages
+        run: test/combo-install.sh newest "$FROM" "$EXTENSIONS"
+      - name: Follow pghop's plan
+        run: |
+          RESULT="$RUNNER_TEMP/result" test/combo.sh upgrade "$OLD" "$NEW" "$EXTENSIONS"
+          { echo '```yaml'; cat "$RUNNER_TEMP/result"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
