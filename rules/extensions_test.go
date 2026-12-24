@@ -102,7 +102,7 @@ func TestCombinationsPage(t *testing.T) {
 
 These upgrades were run for real, with every listed extension in the same database. Each run:
 
-1. installs the oldest packages that PostgreSQL's apt archive still has for Ubuntu 24.04, and fills a table for each extension
+1. installs the oldest packages that PostgreSQL's apt archive still has for Ubuntu 24.04, and fills two databases: up to 2.5 million rows a table, with views, materialized views and indexes that depend on the extensions
 2. asks pghop for a plan, then replaces the packages with the newest ones
 3. follows the plan, including the major upgrade
 4. checks that queries give the same answers as before and that each extension still works: indexes are used, cron jobs run, partition maintenance runs, statements are audited
@@ -115,7 +115,11 @@ The [workflow](../.github/workflows/combinations.yml) repeats them every week wi
 		if len(x.Extensions) < 2 || x.From >= x.To || x.Date == "" || !strings.HasPrefix(x.Run, "https://github.com/") {
 			t.Errorf("incomplete result: %+v", x)
 		}
-		fmt.Fprintf(b, "## PostgreSQL %d to %d\n\n%d extensions together, on %s. [Log](%s)\n\n| Extension | Before | After |\n|---|---|---|\n", x.From, x.To, len(x.Extensions), x.Date, x.Run)
+		compression := ""
+		if x.Compression {
+			compression = "\n\nWith TimescaleDB's own packages: compressed chunks, a continuous aggregate, and scheduled jobs."
+		}
+		fmt.Fprintf(b, "## PostgreSQL %d to %d\n\n%d extensions together, on %s. [Log](%s)%s\n\n| Extension | Before | After |\n|---|---|---|\n", x.From, x.To, len(x.Extensions), x.Date, x.Run, compression)
 		for _, m := range x.Extensions {
 			after := m.New
 			if short(m.New) == short(m.Old) {
@@ -129,9 +133,9 @@ The [workflow](../.github/workflows/combinations.yml) repeats them every week wi
 
 - Packages can be older than the newest release. pgRouting, PostGIS and TimescaleDB lagged behind when this was written, so the newest package stood in for the version in the plan.
 - pg_cron shows 1.6 before and after, because its SQL version hides the package version.
-- The TimescaleDB packages here are the Apache edition, without compression and continuous aggregates.
+- PostgreSQL 16 to 17 uses the Apache edition of TimescaleDB, which has no compression.
 - Citus and Spock need their own cluster setups and are [tested separately](../.github/workflows/distributed.yml).
-- The tables are small and simple. Rehearse with your own data.
+- This is made-up data on one server without traffic. Rehearse with a copy of your own.
 `)
 	samePage(t, "tested-combinations", b.Bytes())
 }
