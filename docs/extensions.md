@@ -59,7 +59,7 @@ Coverage: Releases, PostgreSQL support and the bugs in its changelog from 1.4.5 
 |---|---|
 | 1.6.8 | 12 to 19 |
 
-Coverage: Releases, PostgreSQL support, and the bugs in its changelog from 1.6.0 on that matter most. The SQL version is 1.6 for every 1.6.x package. pghop recognizes 1.6.8 and later by a setting, and lists what applies to older ones. No CVE record was found. Rules from 2026-12-23. [Source](https://github.com/citusdata/pg_cron/blob/main/CHANGELOG.md)
+Coverage: Releases, PostgreSQL support, and the bugs in its changelog from 1.6.0 on that matter most. The SQL version is 1.6 for every 1.6.x package. pghop recognizes 1.6.8 and later by a setting, and lists what applies to older ones. No CVE record was found. Rules from 2026-12-24. [Source](https://github.com/citusdata/pg_cron/blob/main/CHANGELOG.md)
 
 ### pg_partman
 
@@ -100,7 +100,7 @@ Coverage: One release line per PostgreSQL major. No CVE names pgaudit itself; di
 | 4.1.0 | 14 to 18 |
 | 3.8.0 | 13 to 18 |
 
-Coverage: The current 4.x and 3.x releases, the CVE records of December 2026, and the bugs in its release notes from 3.7.1 on. Support for PostgreSQL 19 is not documented. Rules from 2026-12-23. [Source](https://github.com/pgRouting/pgrouting/blob/v4.1.0/NEWS.md)
+Coverage: The current 4.x and 3.x releases, the CVE records of December 2026, and the bugs in its release notes from 3.7.1 on. Support for PostgreSQL 19 is not documented. Rules from 2026-12-24. [Source](https://github.com/pgRouting/pgrouting/blob/v4.1.0/NEWS.md)
 
 ### pgvector
 

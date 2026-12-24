@@ -1,6 +1,6 @@
 product: "pgrouting"
 extension: "pgrouting"
-as_of: "2026-12-23"
+as_of: "2026-12-24"
 coverage: "The current 4.x and 3.x releases, the CVE records of December 2026, and the bugs in its release notes from 3.7.1 on. Support for PostgreSQL 19 is not documented."
 
 lines:
