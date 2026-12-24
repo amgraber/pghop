@@ -46,11 +46,13 @@ const usage = `pghop checks a PostgreSQL cluster and suggests an upgrade path. I
   pghop version
 
 The DSN defaults to DATABASE_URL, then the usual PG* variables.
---rules URL (or PGHOP_RULES) picks the rules: builtin: (default), feed: (latest published),
-https://.../rules.json, file:./rules or postgres://...
+--rules URL (or PGHOP_RULES) picks the rules: builtin: (default), file:./rules,
+postgres://... or a signed https://.../rules.json
 --policy FILE sets patch deadlines and accepted risks. --format markdown writes an audit report.
 Exit codes: 0 fine, 1 findings at or above --fail-on or past a deadline with --fail-overdue,
 2 error, or a gate that could not check everything.
+
+All options: https://github.com/amgraber/pghop/blob/main/docs/commands.md
 `
 
 func main() {
