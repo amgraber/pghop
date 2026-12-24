@@ -30,6 +30,20 @@ func Format(d *Doc) []byte {
 	if d.Bridge {
 		b.WriteString("bridge: true\n")
 	}
+	if d.UpdateFirst {
+		b.WriteString("update_first: true\n")
+	}
+	if p := d.Preload; p != nil {
+		m := flow{}
+		m.str("library", p.Library)
+		if p.First {
+			m.raw("first", "true")
+		}
+		m.list("before", p.Before)
+		m.str("why", p.Why)
+		m.str("source", p.Source)
+		fmt.Fprintf(b, "preload: %s\n", m)
+	}
 	field("as_of", d.AsOf)
 	field("coverage", d.Coverage)
 	b.WriteString("\nlines:\n")
@@ -44,6 +58,13 @@ func Format(d *Doc) []byte {
 		}
 		if v := l.Libs["geos"]; v != "" {
 			m.raw("libs", "{geos: "+quote(v)+"}")
+		}
+		if len(l.Needs) > 0 {
+			n := flow{}
+			for _, x := range sortedKeys(l.Needs) {
+				n.str(x, l.Needs[x])
+			}
+			m.raw("needs", n.String())
 		}
 		if l.Breaking {
 			m.raw("breaking", "true")
@@ -82,11 +103,16 @@ func Format(d *Doc) []byte {
 		}
 	}
 	if len(d.MinorChanges) > 0 {
-		b.WriteString("\n# Steps that belong to installing a minor release.\nminor_changes:\n")
+		if d.Extension == "" {
+			b.WriteString("\n# Steps that belong to installing a minor release.\nminor_changes:\n")
+		} else {
+			b.WriteString("\n# Steps for updates that pass one of these versions.\nminor_changes:\n")
+		}
 		for _, c := range d.MinorChanges {
 			m := flow{}
 			m.str("id", c.ID)
 			m.list("fixed", c.Fixed)
+			m.str("introduced", c.Introduced)
 			m.str("level", c.Level)
 			m.list("settings", c.Settings)
 			m.str("probe", c.Probe)
@@ -151,12 +177,22 @@ func (a Advisory) pairs() flow {
 	m.str("introduced", a.Introduced)
 	m.list("fixed", a.Fixed)
 	m.list("servers", a.Servers)
+	m.list("with", a.With)
 	m.list("unconfirmed", a.Unconfirmed)
 	m.str("title", a.Title)
 	m.str("probe", a.Probe)
 	m.str("action", a.Action)
 	m.str("source", a.Source)
 	return m
+}
+
+func sortedKeys(m map[string]string) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 type flow [][2]string

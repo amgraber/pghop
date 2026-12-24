@@ -2,7 +2,7 @@ product: "hypopg"
 extension: "hypopg"
 how: "It stores nothing. If a provider refuses to upgrade while it is installed, drop it and create it again afterwards."
 as_of: "2026-12-23"
-coverage: "Releases and PostgreSQL support only. No CVE record was found."
+coverage: "Releases, PostgreSQL support and the bugs in its changelog from 1.4.5 on that matter most. No CVE record was found."
 
 lines:
   - {line: "1.4", latest: "1.4.6", pg: [12, 19]}
@@ -17,4 +17,17 @@ released:
   "1.4.2": "2025-06-29"
   "1.4.1": "2024-04-28"
   "1.4.0": "2023-05-27"
+
+# Known bugs that are not CVEs. "probe" names a check compiled into pghop, never SQL.
+bugs:
+  - id: "HYPOPG-1.4.6"
+    severity: "medium"
+    fixed: ["1.4.6"]
+    title: "Hypothetical indexes can expose data the user may not read"
+    source: "https://github.com/HypoPG/hypopg/blob/REL1_STABLE/CHANGELOG.md"
+  - id: "HYPOPG-1.4.5"
+    severity: "medium"
+    fixed: ["1.4.5"]
+    title: "Creating a hypothetical index can crash the server"
+    source: "https://github.com/HypoPG/hypopg/blob/REL1_STABLE/CHANGELOG.md"
 

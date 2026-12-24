@@ -35,6 +35,12 @@ bugs:
     probe: "hnsw"
     action: "Update, then consider REINDEX of HNSW indexes on tables with many deletes or updates. The changelog does not state a REINDEX requirement."
     source: "https://github.com/pgvector/pgvector/blob/master/CHANGELOG.md"
+  - id: "PGVECTOR-0.8.4-HNSW"
+    severity: "medium"
+    fixed: ["0.8.4"]
+    title: "Vacuuming an HNSW index can stop with \"hnsw graph not repaired\", and inserts can fail meanwhile"
+    probe: "hnsw"
+    source: "https://github.com/pgvector/pgvector/blob/master/CHANGELOG.md"
 
 cves:
   - {id: "CVE-2026-103484", cvss: 8.8, component: "core", fixed: ["0.8.7"], title: "Buffer overflow in IVFFlat index build", source: "https://github.com/pgvector/pgvector/issues/1036"}

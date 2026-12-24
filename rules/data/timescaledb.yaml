@@ -1,7 +1,9 @@
 product: "timescaledb"
 extension: "timescaledb"
-how: "Run ALTER EXTENSION as the first command of a new session (psql -X). Restart PostgreSQL if the release notes mention loader changes."
+how: "Run ALTER EXTENSION as the first command of a new session (psql -X), right after installing the package. Debian and Ubuntu packages remove the old library, and then every other session in the database fails until this is done. Restart PostgreSQL if the release notes mention loader changes."
 bridge: true
+update_first: true
+preload: {library: "timescaledb", before: ["pgaudit"], why: "From 2.31.0 on, TimescaleDB and pgaudit work together, but only with TimescaleDB loaded first.", source: "https://github.com/timescale/timescaledb/releases/tag/2.31.0"}
 as_of: "2026-12-23"
 coverage: "Lines for PostgreSQL 13 to 18, all published security advisories and CVE records found, and the November 2026 scheduler failure."
 
@@ -130,6 +132,75 @@ bugs:
     title: "Every scheduled job fails on the November 2026 PostgreSQL releases: compression, retention and continuous aggregates stop"
     action: "Update TimescaleDB, then check timescaledb_information.job_errors."
     source: "https://github.com/timescale/timescaledb/pull/11015"
+  - id: "TS-10418"
+    severity: "high"
+    fixed: ["2.31.0"]
+    with: ["pgaudit"]
+    title: "COPY into a hypertable can crash the server when pgaudit is active"
+    action: "Update TimescaleDB, and list timescaledb before pgaudit in shared_preload_libraries."
+    source: "https://github.com/timescale/timescaledb/pull/10418"
+  - id: "TS-10791"
+    severity: "high"
+    introduced: "2.27.0"
+    fixed: ["2.31.0"]
+    title: "Rows can be lost when direct compression picks the segment-by columns itself"
+    action: "Only matters if you turned on direct compression. Set the segment-by columns yourself until you have updated."
+    source: "https://github.com/timescale/timescaledb/pull/10791"
+  - id: "TS-10558"
+    severity: "medium"
+    introduced: "2.16.0"
+    fixed: ["2.31.0"]
+    title: "Queries can return wrong results on columns with chunk skipping"
+    action: "Only matters if you called enable_chunk_skipping()."
+    source: "https://github.com/timescale/timescaledb/pull/10558"
+  - id: "TS-9902"
+    severity: "medium"
+    fixed: ["2.27.2"]
+    title: "Queries on compressed chunks can return wrong results or crash when they group by a column that is not selected"
+    source: "https://github.com/timescale/timescaledb/pull/9902"
+  - id: "TS-9655"
+    severity: "high"
+    introduced: "2.19.0"
+    fixed: ["2.26.4"]
+    title: "Merging chunks with different compression settings corrupts data"
+    action: "Do not merge such chunks before you have updated. Check chunks you merged earlier against a backup."
+    source: "https://github.com/timescale/timescaledb/pull/9655"
+  - id: "TS-9579"
+    severity: "high"
+    introduced: "2.20.0"
+    fixed: ["2.27.0"]
+    title: "Queries on compressed smallint columns can miss rows because of a wrong bloom filter"
+    action: "Update to 2.28.2 or later, which drops the wrong filters itself. Updates to 2.27.0 up to 2.28.1 stop until you drop them."
+    source: "https://github.com/timescale/timescaledb/pull/9579"
+  - id: "TS-7714"
+    severity: "medium"
+    fixed: ["2.19.0"]
+    title: "Compressed NULL values can be read as the column's default"
+    source: "https://github.com/timescale/timescaledb/pull/7714"
+
+# Steps for updates that pass one of these versions.
+minor_changes:
+  - id: "TS-2.22-HYPERCORE"
+    fixed: ["2.22.0"]
+    introduced: "2.18.0"
+    level: "before"
+    probe: "hypercore_tables"
+    title: "Move these tables off the hypercore access method"
+    action: "It was removed in 2.22.0, and the update refuses to run while a table uses it. Run ALTER TABLE ... SET ACCESS METHOD heap on each."
+    source: "https://github.com/timescale/timescaledb/releases/tag/2.22.0"
+  - id: "TS-2.24-BLOOM"
+    fixed: ["2.24.0"]
+    introduced: "2.20.0"
+    level: "after"
+    title: "Expect slower lookups on chunks compressed before 2.24.0 until you compress them again"
+    action: "Their bloom filters stop being used. Results stay correct. Decompress and compress the chunks where it matters."
+    source: "https://github.com/timescale/timescaledb/pull/8761"
+  - id: "TS-2.25-CAGG"
+    fixed: ["2.25.0"]
+    level: "before"
+    title: "Check that no continuous aggregate still uses the old format"
+    action: "Version 2.25.0 removed it. SELECT view_name FROM timescaledb_information.continuous_aggregates WHERE NOT finalized; lists them. Convert each with cagg_migrate()."
+    source: "https://github.com/timescale/timescaledb/releases/tag/2.25.0"
 
 cves_source: "https://www.cve.org/"
 cves:

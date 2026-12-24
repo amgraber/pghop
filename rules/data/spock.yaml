@@ -1,10 +1,26 @@
 product: "spock"
 extension: "spock"
 how: "Update one node at a time. Nodes may run different patch releases meanwhile."
+preload: {library: "spock"}
 as_of: "2026-12-24"
 coverage: "The current 5.0 release. It needs PostgreSQL built with Spock's patches, so it does not run on standard packages. No search for CVEs was made."
 
 lines:
   - {line: "5.0", latest: "5.0.15", pg: [15, 18]}
 lines_source: "https://github.com/pgEdge/spock/blob/main/docs/spock_release_notes.md"
+
+# Known bugs that are not CVEs. "probe" names a check compiled into pghop, never SQL.
+bugs:
+  - id: "SPOCK-5.0.14-LWW"
+    severity: "high"
+    fixed: ["5.0.14"]
+    title: "Under last_update_wins an older UPDATE can overwrite a newer local value, so nodes can diverge"
+    action: "After updating every node, compare the tables that more than one node writes to."
+    source: "https://github.com/pgEdge/spock/blob/main/docs/spock_release_notes.md"
+  - id: "SPOCK-5.0.12-LOST"
+    severity: "high"
+    fixed: ["5.0.12"]
+    title: "Replication could move past a transaction that was never applied, and the transaction was lost"
+    action: "After updating, compare the nodes."
+    source: "https://github.com/pgEdge/spock/blob/main/docs/spock_release_notes.md"
 
